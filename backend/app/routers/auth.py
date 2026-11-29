@@ -24,7 +24,8 @@ from app.auth import (
     SECRET_KEY, ALGORITHM, REFRESH_COOKIE,
 )
 from app.cache import get_redis
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError as JWTError
 import pyotp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -195,7 +196,7 @@ async def mfa_verify(
 ):
     """Step 2: Verify MFA code with temporary token to complete login."""
     from app.auth import SECRET_KEY, ALGORITHM
-    from jose import jwt as _jwt
+    import jwt as _jwt
 
     # Decode the MFA token
     try:

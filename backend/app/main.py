@@ -47,7 +47,13 @@ else:
 # ─────────────────────────────────────────────────────────────────────────────
 
 from app.database import init_db
-from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, terminal, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services
+from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services
+try:
+    from app.routers import terminal as _terminal_router
+    _HAS_TERMINAL = True
+except Exception:
+    _terminal_router = None
+    _HAS_TERMINAL = False
 
 
 # Prometheus metrics
@@ -351,7 +357,7 @@ async def _session_idle_timeout(request: Request, call_next):
         token = auth_header.removeprefix("Bearer ").strip()
         if token:
             try:
-                from jose import jwt as _jwt
+                import jwt as _jwt
                 from app.auth import SECRET_KEY, ALGORITHM
                 payload = _jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
                 now = __import__("time").time()
@@ -383,7 +389,8 @@ app.include_router(activity_log.router)
 app.include_router(marketplace.router)
 app.include_router(ai.router)
 app.include_router(ai_admin.router)
-app.include_router(terminal.router)
+if _HAS_TERMINAL and _terminal_router is not None:
+    app.include_router(_terminal_router.router)
 app.include_router(system_logs.router)
 app.include_router(dns.router)
 app.include_router(dns_sync.router)

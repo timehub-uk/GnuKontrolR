@@ -128,7 +128,7 @@ def _collect_interfaces() -> dict:
             if a.family == socket.AF_INET and not ipv4:
                 ipv4 = a.address
                 mask = a.netmask
-            elif a.family == socket.AF_PACKET and not mac:   # Linux only
+            elif not mac and (a.family in (getattr(socket, 'AF_PACKET', None), getattr(socket, 'AF_LINK', None), -1)) and ':' not in a.address and '-' in a.address:
                 mac = a.address
 
         # Skip pure Docker bridge interfaces unless they have a real gateway
@@ -402,7 +402,8 @@ async def ws_stats(websocket: WebSocket, token: str = ""):
     """Live stats stream — requires a valid JWT as ?token= query param."""
     from typing import Optional as _Opt
     from fastapi import Query as _Query
-    from jose import JWTError as _JWTError, jwt as _jwt
+    import jwt as _jwt
+    from jwt.exceptions import PyJWTError as _JWTError
     from app.auth import SECRET_KEY as _SK, ALGORITHM as _ALG
     # Validate token before accepting connection
     if not token:

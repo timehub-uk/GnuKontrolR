@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "postbuild": "cp -r dist/. /opt/gnukontrolr/frontend/dist/",
+    "postbuild": "mkdir -p /opt/gnukontrolr/frontend/dist 2>/dev/null && cp -r dist/. /opt/gnukontrolr/frontend/dist/ 2>/dev/null || true",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -23,7 +23,7 @@
     "lucide-react": "^0.395.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.4",
+    "react-router-dom": "^7.18.7",
     "recharts": "^2.12.7",
     "sonner": "^2.0.7",
     "xterm": "^5.3.0",
