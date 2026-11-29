@@ -17,6 +17,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
+import hashlib
 import pyotp
 import qrcode
 from fastapi import APIRouter, Depends, HTTPException
@@ -140,7 +141,7 @@ async def enroll_mfa(
     """Generate a new TOTP secret, provisioning URI, and QR code image."""
     secret = pyotp.random_base32()
     issuer = os.environ.get("PANEL_DOMAIN", "GnuKontrolR")
-    totp = pyotp.TOTP(secret)
+    totp = pyotp.TOTP(secret, digest=hashlib.sha256)
     uri = totp.provisioning_uri(
         name=current.email or current.username,
         issuer_name=issuer,

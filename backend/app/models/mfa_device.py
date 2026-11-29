@@ -12,7 +12,7 @@ class MFADevice(Base):
     user_id     = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name        = Column(String(64), default="default")       # user-friendly label
     secret      = Column(String(256), nullable=False)          # encrypted TOTP secret
-    algorithm   = Column(String(16), default="SHA1")           # SHA1 | SHA256 | SHA512
+    algorithm   = Column(String(16), default="SHA256")           # SHA1 | SHA256 | SHA512
     digits      = Column(Integer, default=6)                   # 6 or 8
     period      = Column(Integer, default=30)                  # TOTP period in seconds
     is_active   = Column(Boolean, default=True)
