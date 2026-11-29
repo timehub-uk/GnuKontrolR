@@ -83,6 +83,32 @@ These are stored in `.env` (permissions 600).
 | MySQL root password | `.env` | Passed via `MYSQL_PWD` env var (never in `ps aux`) |
 | User passwords | Database | bcrypt hashed |
 
+## Multi-Factor Authentication (MFA)
+
+- TOTP-based (RFC 6238) with SHA-256 digest; 6 digits, 30s period
+- Enforced for admin/superadmin roles (`MFA_REQUIRED_ROLES` env var)
+- Recovery codes supported; device management via `/api/mfa/*`
+- Short-lived MFA challenge tokens (5 min) before full session issued
+
+## Internal Security Auditor & Debugger
+
+- `GET /api/internal/security-audit` — admin-only; checks MFA enrollment, inactive accounts, AI abuse blocks
+- `GET /api/internal/debug` — admin-only; aggregates system stats, user/log counts, version
+- Both endpoints require admin role
+
+## Encryption at Rest
+
+- Field-level Fernet (AES-128-CBC + HMAC-SHA256) for all PII fields
+- AI provider credentials encrypted with separate Fernet key
+- Encryption key derived via PBKDF2 (600k iterations) from `ENCRYPTION_KEY`/`SECRET_KEY`
+- `ENCRYPTION_SALT` required in production (no hardcoded fallback)
+
+## WebSocket Security
+
+- AI WebSocket uses short-lived (30s), single-use `ws_token` (M12-style)
+- Token bound to user + domain + agent; validated on connect
+- Container name validated against allowlist (SSRF prevention)
+
 ## Production Checklist
 
 - [ ] Change all default secrets in `.env`
