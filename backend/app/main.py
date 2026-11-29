@@ -47,7 +47,7 @@ else:
 # ─────────────────────────────────────────────────────────────────────────────
 
 from app.database import init_db
-from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services
+from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services, internal_tools
 try:
     from app.routers import terminal as _terminal_router
     _HAS_TERMINAL = True
@@ -385,6 +385,7 @@ app.include_router(services.router)
 app.include_router(admin_content.router)
 app.include_router(container_proxy.router)
 app.include_router(security.router)
+app.include_router(internal_tools.router)
 app.include_router(activity_log.router)
 app.include_router(marketplace.router)
 app.include_router(ai.router)

@@ -17,7 +17,6 @@ on:
     branches: [ "master" ]
     paths-ignore:
       - "**.md"
-      - ".github/**"
   pull_request:
     branches: [ "master" ]
 
@@ -204,7 +203,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Verify image exists
-        run: docker image inspect webpanel:ci-test | python3 -c "import json,sys; data=json.load(sys.stdin); print(f'✓ Image built: {data[0][\"Id\"][:19]}… ({len(data[0][\"RootFS\"][\"Layers\"])} layers)')"
+        run: docker image inspect webpanel:ci-test | python3 -c "import json,sys; data=json.load(sys.stdin); print('Image built OK')"
 
   # ── Job 7: Secret scanning (truffleHog / gitleaks) ───────────────────────
   secret-scan:
