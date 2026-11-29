@@ -73,6 +73,7 @@ class TokenResponse(BaseModel):
     token_type:    str = "bearer"
     role:          str
     username:      str
+    mfa_enrollment_required: bool = False
 
 
 class MFARequiredResponse(BaseModel):
@@ -164,12 +165,8 @@ async def login(
     )
     mfa_devices = mfa_result.scalars().all()
 
-    # Enforce MFA for roles listed in MFA_REQUIRED_ROLES
-    if user.role.value in _MFA_REQUIRED_ROLES and not mfa_devices:
-        raise HTTPException(
-            status_code=403,
-            detail="MFA enrollment required for this role. Please enroll a TOTP device first.",
-        )
+    # MFA enrollment required for roles listed in MFA_REQUIRED_ROLES
+    mfa_enrollment_required = (user.role.value in _MFA_REQUIRED_ROLES and not mfa_devices)
 
     if mfa_devices:
         # Return MFA challenge token instead of access token
@@ -191,6 +188,7 @@ async def login(
         refresh_token=refresh_token,
         role=user.role,
         username=user.username,
+        mfa_enrollment_required=mfa_enrollment_required,
     )
     set_tokens_in_cookies(response, access_token, refresh_token)
     return token_resp
