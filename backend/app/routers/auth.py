@@ -31,6 +31,7 @@ import pyotp
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 _BLOCK_TTL            = 900  # 15 minutes in seconds
+_MFA_REQUIRED_ROLES = [r.strip() for r in __import__("os").environ.get("MFA_REQUIRED_ROLES", "admin,superadmin").split(",") if r.strip()]
 _MAX_FAILS            = 5
 _REFRESH_IDLE_TIMEOUT = int(os.environ.get("REFRESH_IDLE_TIMEOUT_SECONDS", "86400"))  # 24h default idle timeout
 
@@ -162,6 +163,13 @@ async def login(
         )
     )
     mfa_devices = mfa_result.scalars().all()
+
+    # Enforce MFA for roles listed in MFA_REQUIRED_ROLES
+    if user.role.value in _MFA_REQUIRED_ROLES and not mfa_devices:
+        raise HTTPException(
+            status_code=403,
+            detail="MFA enrollment required for this role. Please enroll a TOTP device first.",
+        )
 
     if mfa_devices:
         # Return MFA challenge token instead of access token
