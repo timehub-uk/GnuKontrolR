@@ -88,6 +88,10 @@ def _safe_path(domain: str, rel: str = "") -> Path:
         raise HTTPException(400, "Invalid domain name")
     if os.path.isabs(rel) or ".." in rel or rel.startswith("/"):
         raise HTTPException(400, "Path traversal or invalid path detected")
+    # Validate each path component
+    for part in rel.replace("\\", "/").split("/"):
+        if part and not re.match(r"^[a-zA-Z0-9._-]+$", part):
+            raise HTTPException(400, "Invalid path component")
     raw_root = Path(SITES_ROOT)
     root = raw_root.resolve()
     candidate = raw_root / domain / rel
