@@ -30,14 +30,14 @@ class User(Base):
 
     # Extended customer profile
     preferred_name  = Column(EncryptedString(64),  default="")   # what the user wants to be called
-    company         = Column(String(128), default="")
+    company         = Column(EncryptedString(128), default="")
     phone           = Column(EncryptedString(32),  default="")
     address_line1   = Column(EncryptedString(256), default="")
     address_line2   = Column(EncryptedString(256), default="")
-    city            = Column(String(64),  default="")
-    state           = Column(String(64),  default="")
+    city            = Column(EncryptedString(64),  default="")
+    state           = Column(EncryptedString(64),  default="")
     postcode        = Column(EncryptedString(16),  default="")
-    country         = Column(String(64),  default="")
+    country         = Column(EncryptedString(64),  default="")
     vat_number      = Column(EncryptedString(64),  default="")
     notes           = Column(EncryptedString(1024), default="")
 
