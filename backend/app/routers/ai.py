@@ -11,7 +11,8 @@ from typing import Optional
 log = logging.getLogger("webpanel.ai")
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -418,6 +419,28 @@ def _check_abuse(text: str) -> bool:
     return any(p.search(text) for p in _ABUSE_PATTERNS)
 
 
+# ── Short-lived WS token ─────────────────────────────────────────
+
+_AI_WS_TOKEN_TTL = 30
+
+@router.get("/ws-token")
+async def generate_ai_ws_token(
+    domain_name: str = Query(...),
+    agent_id: str = Query(...),
+    current: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    domain, owner_id = await _resolve_domain(domain_name, current, db)
+    ws_token = secrets.token_urlsafe(32)
+    r = await get_redis()
+    if r is not None:
+        try:
+            await r.setex("ai:ws_token:" + ws_token, _AI_WS_TOKEN_TTL, str(owner_id) + ":" + domain_name + ":" + agent_id)
+        except Exception:
+            pass
+    return JSONResponse({"ws_token": ws_token, "expires_in": _AI_WS_TOKEN_TTL})
+
+
 # ── WebSocket proxy ────────────────────────────────────────────────────────────
 
 @router.websocket("/ws/{domain_name}/{agent_id}")
@@ -425,6 +448,7 @@ async def ai_ws(
     websocket: WebSocket,
     domain_name: str,
     agent_id: str,
+    ws_token: str = Query(""),
 ):
     """
     Proxy WebSocket to opencode serve running in the domain container.
@@ -438,31 +462,38 @@ async def ai_ws(
 
     await websocket.accept()
 
-    # ── Auth: look up session token from Redis ─────────────────────────────────
+    # ── Auth: validate short-lived ws_token (single-use) ───────────────────────
     r = await get_redis()
     if not r:
         await websocket.close(4008, "Session service unavailable")
         return
 
-    # We need to know the owner_id. Extract from token key scan.
-    # The WS endpoint doesn't have current_user via Depends (no HTTP auth on WS).
-    # Instead we match the first token key for this domain+agent (owner determined by Redis).
-    pattern = f"{_AI_TOKEN_PREFIX}:*:{domain_name}:{agent_id}"
-    keys = [key async for key in r.scan_iter(match=pattern, count=100)]
-    if not keys:
-        await websocket.close(4008, "No active session. Start the AI assistant first.")
+    if not ws_token:
+        await websocket.close(4001, "Authentication required")
         return
 
-    token_key = keys[0]
+    raw = await r.get("ai:ws_token:" + ws_token)
+    if not raw:
+        await websocket.close(4001, "Invalid or expired WebSocket token")
+        return
+    await r.delete("ai:ws_token:" + ws_token)
+
+    try:
+        owner_id_str, tok_domain, tok_agent = raw.split(":", 2)
+        owner_id = int(owner_id_str)
+    except (ValueError, AttributeError):
+        await websocket.close(4001, "Malformed WebSocket token")
+        return
+
+    if tok_domain != domain_name or tok_agent != agent_id:
+        await websocket.close(4003, "Token does not match this session")
+        return
+
+    token_key = _AI_TOKEN_PREFIX + ":" + str(owner_id) + ":" + domain_name + ":" + agent_id
     token = await r.get(token_key)
     if not token:
-        await websocket.close(4008, "Session expired. Please restart the AI assistant.")
+        await websocket.close(4008, "No active session. Start the AI assistant first.")
         return
-
-    # Extract owner_id from key: ai:token:{owner_id}:{domain}:{agent}
-    parts = token_key.split(":")
-    owner_id = parts[2] if len(parts) >= 5 else "unknown"
-
     # ── Check abuse block ──────────────────────────────────────────────────────
     abuse_key = f"{_ABUSE_KEY_PREFIX}:{owner_id}"
     if await r.get(abuse_key):
@@ -473,6 +504,9 @@ async def ai_ws(
     container_key = f"{_AI_CONTAINER_PREFIX}:{owner_id}:{domain_name}:{agent_id}"
     ai_ctr = await r.get(container_key)
     container = ai_ctr or _container(domain_name)
+    if not re.fullmatch(r"site_[A-Za-z0-9_]+", container):
+        await websocket.close(4003, "Invalid container reference")
+        return
     oc_url = f"ws://{container}:7878/ws?password={token}"
 
     # Look up session ID for activity logging

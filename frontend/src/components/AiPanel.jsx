@@ -162,9 +162,13 @@ export default function AiPanel() {
         setMessages([]);
       }
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const { data: tokenData } = await api.get(
+      `/api/ai/ws-token?domain_name=${encodeURIComponent(targetDomain)}&agent_id=${encodeURIComponent(targetAgent)}`
+    );
+    const wsToken = tokenData.ws_token;
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(
-        `${protocol}//${window.location.host}/api/ai/ws/${targetDomain}/${targetAgent}`
+        `${protocol}//${window.location.host}/api/ai/ws/${targetDomain}/${targetAgent}?ws_token=${encodeURIComponent(wsToken)}`
       );
       wsRef.current = ws;
 
