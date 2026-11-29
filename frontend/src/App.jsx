@@ -28,6 +28,7 @@ import ActivityLogPage    from './pages/ActivityLogPage';
 import SecurityPage       from './pages/SecurityPage';
 import MenuPage           from './pages/MenuPage';
 import AiAdminPage        from './pages/AiAdminPage';
+import InternalToolsPage  from './pages/InternalToolsPage';
 import DiagnosticPage     from './pages/DiagnosticPage';
 import NotificationsPage  from './pages/NotificationsPage';
 import NetworkingPage     from './pages/NetworkingPage';
@@ -81,6 +82,7 @@ function AnimatedRoutes() {
         <Route path="/activity-log"  element={<Pg><ActivityLogPage /></Pg>} />
         <Route path="/menu"          element={<Pg><MenuPage /></Pg>} />
         <Route path="/ai-admin"       element={<Pg><AiAdminPage /></Pg>} />
+        <Route path="/internal-tools" element={<Pg><InternalToolsPage /></Pg>} />
         <Route path="/diagnostic"     element={<Pg><DiagnosticPage /></Pg>} />
         <Route path="/notifications"  element={<Pg><NotificationsPage /></Pg>} />
         <Route path="/networking"      element={<Pg><NetworkingPage /></Pg>} />
