@@ -272,8 +272,9 @@ async def control_service(service: str, action: str, _=Depends(require_admin)):
             resp = client.post(f"{_DOCKER_API}/containers/{container}/{action}")
             if resp.status_code not in (200, 204):
                 return JSONResponse({"error": resp.text[:300]}, status_code=500)
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
+    except Exception:
+        log.exception("service control failed")
+        return JSONResponse({"error": "Internal error"}, status_code=500)
     return {"ok": True, "service": service, "action": action}
     from app.cache import cache_delete
     await cache_delete("server:services")

@@ -292,14 +292,14 @@ async def service_action(
             code, msg = _supervisor_ctl(domain, "start", info["supervisor_program"])
         else:
             raise HTTPException(400, f"Service {service_id} cannot be enabled this way.")
-        return {"ok": code == 0, "output": msg}
+        return {"ok": code == 0}
 
     elif action in ("disable", "stop"):
         if "supervisor_program" in info:
             code, msg = _supervisor_ctl(domain, "stop", info["supervisor_program"])
         else:
             raise HTTPException(400, f"Service {service_id} cannot be disabled this way.")
-        return {"ok": code == 0, "output": msg}
+        return {"ok": code == 0}
 
     elif action == "install":
         install_cmd = info.get("install_cmd")
