@@ -98,6 +98,18 @@ Each customer site runs in a dedicated container (`webpanel/php-site:8.2`) with:
 
 ---
 
+## Security & Compliance
+
+- **Authentication:** JWT access (15 min) + refresh (7 days) with rotation and Redis blacklist; httpOnly/SameSite=Strict cookies; CSRF header check; session idle timeout.
+- **MFA:** TOTP (SHA-256) enforced for admin/superadmin roles (`MFA_REQUIRED_ROLES`); recovery codes supported.
+- **Encryption at rest:** Field-level Fernet encryption for all PII (names, addresses, phone, VAT, notes, company, city, state, country); AI provider credentials encrypted.
+- **Audit logging:** Per-user request history with UUID event IDs and hashed IPs.
+- **Security advisor:** Live CVE feed, ClamAV scanner, fail2ban, geo-blocking, container isolation.
+- **Internal tooling:** `/api/internal/security-audit` and `/api/internal/debug` (admin-only) for automated security review and diagnostics.
+- **Compliance:** See `COMPLIANCE.md` for SOC 2 / GDPR / ISO 27001 / NIST / CMMC readiness matrix.
+- **Secrets:** dotenvx encrypted env; secrets only via `dotenvx set`. No secrets in `VITE_`/`NEXT_PUBLIC_`.
+- **Dependencies:** 0 known vulnerabilities (pip-audit + npm audit). All 27 Dependabot PRs resolved.
+
 ## Management
 
 ```bash
