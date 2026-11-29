@@ -3,48 +3,42 @@
 import logging
 import os
 import re
+import sys
+
+# Optional at-rest encryption via SQLCipher.
+# Set DB_ENCRYPTION_KEY in .env to enable. Requires sqlcipher3 (pip install sqlcipher3).
+# Falls back to plain SQLite with a warning if the key is unset or sqlcipher3 unavailable.
+_DB_ENCRYPTION_KEY = os.environ.get("DB_ENCRYPTION_KEY", "").strip()
+
+_SQLCIPHER_AVAILABLE = False
+if _DB_ENCRYPTION_KEY:
+    try:
+        import sqlcipher3  # noqa: F401
+
+        # Monkey-patch sqlite3 so aiosqlite uses SQLCipher under the hood.
+        sys.modules["sqlite3"] = sqlcipher3
+        _SQLCIPHER_AVAILABLE = True
+        log_msg = "Database at-rest encryption ENABLED (SQLCipher)."
+    except ImportError:
+        log_msg = "DB_ENCRYPTION_KEY is set but sqlcipher3 is not installed. Falling back to plain SQLite."
+else:
+    log_msg = None
+
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy import event, text
 from sqlalchemy.pool import NullPool
 from pathlib import Path
+import aiosqlite  # noqa: E402  (imported after optional sqlite3 patch)
 
 log = logging.getLogger(__name__)
+if log_msg:
+    log.info(log_msg) if _SQLCIPHER_AVAILABLE else log.warning(log_msg)
 
 DB_PATH = Path(__file__).parent.parent / "data" / "webpanel.db"
 DB_PATH.parent.mkdir(exist_ok=True)
 
-# Optional at-rest encryption via SQLCipher.
-# Set DB_ENCRYPTION_KEY in .env to enable. Requires sqlcipher3 (pip install sqlcipher3)
-# and the system SQLCipher library. Falls back to plain SQLite with a warning if unavailable.
-_DB_ENCRYPTION_KEY = os.environ.get("DB_ENCRYPTION_KEY", "").strip()
-
-if _DB_ENCRYPTION_KEY:
-    try:
-        import sqlcipher3  # noqa: F401
-
-        _SQLCIPHER_AVAILABLE = True
-    except ImportError:
-        _SQLCIPHER_AVAILABLE = False
-        log.warning(
-            "DB_ENCRYPTION_KEY is set but sqlcipher3 is not installed. "
-            "Falling back to unencrypted SQLite. Install sqlcipher3 and the "
-            "system SQLCipher library for at-rest encryption. "
-            "Alternative: use LUKS/dm-crypt volume encryption."
-        )
-else:
-    _SQLCIPHER_AVAILABLE = False
-
-if _DB_ENCRYPTION_KEY and _SQLCIPHER_AVAILABLE:
-    # SQLCipher URI: sqlite+sqlcipher:// with key pragma
-    DATABASE_URL = f"sqlite+sqlcipher:///{DB_PATH}"
-    log.info("Database at-rest encryption ENABLED (SQLCipher).")
-else:
-    DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
-    if _DB_ENCRYPTION_KEY:
-        log.warning(
-            "Database at-rest encryption requested but unavailable — using plain SQLite."
-        )
+DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
 
 engine = create_async_engine(
     DATABASE_URL,
@@ -53,13 +47,14 @@ engine = create_async_engine(
     connect_args={"check_same_thread": False},
 )
 
-# For SQLCipher, set the key on connect
+# For SQLCipher, set the key on every new connection.
 if _DB_ENCRYPTION_KEY and _SQLCIPHER_AVAILABLE:
 
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlcipher_key(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
-        cursor.execute(f"PRAGMA key = '{_DB_ENCRYPTION_KEY}'")
+        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39)*2)
+        cursor.execute("PRAGMA key = '" + safe_key + "'")
         cursor.close()
 
 
