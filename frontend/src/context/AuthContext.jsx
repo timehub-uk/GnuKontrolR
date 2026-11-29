@@ -36,13 +36,18 @@ export function AuthProvider({ children }) {
     const form = new URLSearchParams({ username, password });
     const { data } = await api.post('/api/auth/token', form);
 
+    // MFA challenge required
+    if (data.mfa_required) {
+      return { mfa_required: true, mfa_token: data.mfa_token, devices: data.devices || [] };
+    }
+
     // Store access token in memory only (XSS-safe)
     setAccessToken(data.access_token);
 
     // Fetch full user profile
     const me = await api.get('/api/auth/me');
     setUser(me.data);
-    return me.data;
+    return { ...me.data, mfa_enrollment_required: !!data.mfa_enrollment_required };
   };
 
   const refreshUser = async () => {

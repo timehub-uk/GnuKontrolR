@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import api, { setAccessToken } from '../utils/api';
 import { Eye, EyeOff } from 'lucide-react';
 
 // ── Logo SVG ──────────────────────────────────────────────────────────────────
@@ -96,12 +97,16 @@ function Orbs() {
 
 // ── Login page ────────────────────────────────────────────────────────────────
 export default function LoginPage() {
-  const { login }  = useAuth();
+  const { login, setUser }  = useAuth();
   const navigate   = useNavigate();
   const [form, setForm]   = useState({ username: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [show, setShow]   = useState(false);
+  const [mfaStep, setMfaStep] = useState(false);
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaLoading, setMfaLoading] = useState(false);
 
   const canSubmit = form.username.trim().length > 0 && form.password.length > 0;
 
@@ -111,17 +116,47 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      await login(form.username.trim(), form.password);
+      const result = await login(form.username.trim(), form.password);
+      if (result?.mfa_required) {
+        setMfaToken(result.mfa_token);
+        setMfaStep(true);
+        setLoading(false);
+        return;
+      }
+      if (result?.mfa_enrollment_required) {
+        navigate('/mfa');
+        return;
+      }
       navigate('/');
     } catch (err) {
       const detail = err.response?.data?.detail;
       if (err.response?.status === 429) {
         setError(detail || 'Too many failed attempts. Please wait before trying again.');
+      } else if (err.response?.status === 403) {
+        setError(detail || 'MFA enrollment required. Please contact an administrator.');
       } else {
         setError(detail || 'Invalid username or password.');
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const submitMfa = async e => {
+    e.preventDefault();
+    if (!mfaCode.trim()) return;
+    setError('');
+    setMfaLoading(true);
+    try {
+      const { data } = await api.post('/api/auth/mfa-verify', { mfa_token: mfaToken, code: mfaCode });
+      setAccessToken(data.access_token);
+      const me = await api.get('/api/auth/me');
+      setUser(me.data);
+      navigate('/');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Invalid MFA code.');
+    } finally {
+      setMfaLoading(false);
     }
   };
 
@@ -155,6 +190,30 @@ export default function LoginPage() {
         >
           <p className="text-[13px] text-ink-muted text-center mb-6">Sign in to your account</p>
 
+          {mfaStep ? (
+            <form onSubmit={submitMfa} className="space-y-4" noValidate>
+              <div>
+                <label className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
+                  Authenticator Code
+                </label>
+                <input
+                  className="input"
+                  value={mfaCode}
+                  onChange={e => setMfaCode(e.target.value)}
+                  placeholder="123456"
+                  autoFocus
+                  inputMode="numeric"
+                />
+              </div>
+              {error && <p className="text-red-400 text-sm">{error}</p>}
+              <button type="submit" disabled={mfaLoading || !mfaCode.trim()} className="btn-primary w-full py-2.5 text-[14px]">
+                {mfaLoading ? 'Verifying...' : 'Verify Code'}
+              </button>
+              <button type="button" onClick={() => { setMfaStep(false); setMfaCode(''); setError(''); }} className="btn-secondary w-full py-2 text-[13px]">
+                Back
+              </button>
+            </form>
+          ) : (
           <form onSubmit={submit} className="space-y-4" noValidate>
             {/* Username */}
             <div>
@@ -230,6 +289,7 @@ export default function LoginPage() {
               </button>
             </div>
           </form>
+          )}
         </div>
 
         {/* Footer */}
