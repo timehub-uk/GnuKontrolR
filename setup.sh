@@ -519,6 +519,8 @@ EOF
 	if ! grep -q '^DB_ENCRYPTION_KEY=' .env 2>/dev/null; then
 		echo "DB_ENCRYPTION_KEY=$(gen_secret | head -c 64)" >>.env
 		ok "Backfilled missing DB_ENCRYPTION_KEY"
+		warn "Existing plaintext webpanel.db must be converted to SQLCipher:"
+		warn "  bash backend/scripts/convert-db-to-sqlcipher.sh backend/data/webpanel.db <DB_ENCRYPTION_KEY>"
 	fi
 	if ! grep -q '^ENCRYPTION_KEY=' .env 2>/dev/null; then
 		echo "ENCRYPTION_KEY=$(gen_secret)" >>.env
