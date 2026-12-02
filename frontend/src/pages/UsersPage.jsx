@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import api from '../utils/api';
 import { fmtDate } from '../utils/dates';
 import DataTable from '../components/DataTable';
-import { Users, Trash2, RefreshCw } from 'lucide-react';
+import { Users, Trash2, RefreshCw, KeyRound } from 'lucide-react';
 
 const ROLE_BADGE = {
   superadmin: 'bg-bad/15 text-bad-light border border-bad/25',
@@ -55,6 +55,22 @@ export default function UsersPage() {
     }
   };
 
+  const downloadPgpKey = async id => {
+    try {
+      const { data } = await api.get(`/api/users/${id}/pgp-key`);
+      const blob = new Blob([data.public_key], { type: 'application/pgp-keys' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pgp-${data.fingerprint.slice(0, 16)}.asc`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('PGP public key downloaded');
+    } catch {
+      toast.error('No PGP key for this user');
+    }
+  };
+
   const columns = useMemo(() => [
     col.accessor('username', {
       header: 'Username',
@@ -98,6 +114,13 @@ export default function UsersPage() {
             className="text-xs text-warn-light hover:text-warn transition-colors"
           >
             {row.original.is_suspended ? 'Unsuspend' : 'Suspend'}
+          </button>
+          <button
+            onClick={() => downloadPgpKey(row.original.id)}
+            title="Download PGP public key"
+            className="text-ink-muted hover:text-brand transition-colors p-1 rounded"
+          >
+            <KeyRound size={13} />
           </button>
           <button
             onClick={() => setDeleting(row.original.id)}

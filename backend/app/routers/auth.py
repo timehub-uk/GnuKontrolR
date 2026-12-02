@@ -332,6 +332,15 @@ async def register(
     await db.commit()
     await db.refresh(user)
 
+    # Provision a PGP keypair for the new user (first user = master signing key).
+    # Best-effort: user creation must not fail if PGP provisioning is unavailable.
+    try:
+        from app.pgp_service import ensure_user_pgp_key
+
+        await ensure_user_pgp_key(db, user)
+    except Exception:  # noqa: BLE001
+        pass
+
     if not is_first:
         import asyncio as _asyncio
 

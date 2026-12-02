@@ -274,7 +274,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="WebPanel",
     description="Multi-domain, multi-user web hosting control panel",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -547,7 +547,7 @@ app.include_router(secondary_services.router)
 @app.get("/health", include_in_schema=False)
 async def health():
     """Health check endpoint used by Docker HEALTHCHECK."""
-    return {"status": "ok", "version": "1.0.0"}
+    return {"status": "ok", "version": "1.1.0"}
 
 
 @app.get("/api/metrics", include_in_schema=False)

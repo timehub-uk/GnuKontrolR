@@ -19,3 +19,4 @@ prometheus-client==0.25.0
 docker==7.1.0
 pyotp==2.9.0
 qrcode[pil]==7.4.2
+pysequoia>=0.1.36

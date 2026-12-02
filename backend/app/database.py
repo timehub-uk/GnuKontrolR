@@ -248,6 +248,7 @@ async def init_db():
         password_policy,
         secondary_service,
         secondary_service_blob,
+        pgp_key,
     )  # noqa
 
     async with engine.begin() as conn:

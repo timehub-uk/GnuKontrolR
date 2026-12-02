@@ -211,6 +211,15 @@ async def cmd_user_create(args):
         )
         session.add(user)
         await session.commit()
+        await session.refresh(user)
+
+        # Provision a PGP keypair for the new user.
+        try:
+            from app.pgp_service import ensure_user_pgp_key
+
+            await ensure_user_pgp_key(session, user)
+        except Exception:  # noqa: BLE001
+            pass
     print(f"User '{args.username}' created (role={args.role}).")
     if not args.password:
         safe_out = "".join(chr(ord(c)) for c in password)

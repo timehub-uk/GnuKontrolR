@@ -1,9 +1,15 @@
 {
   "verdict": "SHIP WITH FIXES",
-  "date": "2026-12-02T12:36:00+00:00",
+  "date": "2026-12-02T13:05:00+00:00",
   "personalData": true,
   "fixesApplied": true,
   "findings": [
+    {
+      "severity": "low",
+      "where": "backend/app/pgp.py, pgp_service.py; models/pgp_key.py; routers/setup.py, users.py; frontend UsersPage/SetupWizard",
+      "issue": "OpenPGP subsystem (pysequoia): per-user keypairs with email UID, superadmin endorsement, encrypted-at-rest private keys, PGP-signed+encrypted .key backup. Superadmin/register/CLI/admin-create all provision keys. No new high/critical risk — reuses reviewed AES-256-GCM at-rest layer.",
+      "status": "fixed"
+    },
     {
       "severity": "low",
       "where": "backend/app/crypto_core.py (create/restore_password_backup); backend/app/routers/setup.py /backup-key,/restore-key; frontend SetupWizard.jsx BackupKeyPanel",

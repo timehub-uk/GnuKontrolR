@@ -503,18 +503,21 @@ async def rotate_secrets(
 async def create_backup_key(
     body: dict,
     user: User = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Generate a password-encrypted backup of the panel secrets.
+    """Generate a PGP-signed + password-encrypted backup of the panel secrets.
 
     Encrypts SECRET_KEY / ENCRYPTION_KEY / ENCRYPTION_SALT / DB_ENCRYPTION_KEY
-    with the caller's password (AES-256-GCM keyed by PBKDF2-HMAC-SHA256) and
-    returns a base64 `.key` payload the admin can download and store offline.
+    with the caller's password (OpenPGP symmetric, AES-256) and signs the result
+    with the superadmin's PGP master key, so the `.key` is both confidential and
+    attributable to the signing key's fingerprint.
     """
     password = (body or {}).get("password", "")
     if not isinstance(password, str) or len(password) < 8:
         raise HTTPException(400, "Backup password must be at least 8 characters.")
 
-    from app.crypto_core import create_password_backup
+    from app import pgp
+    from app.pgp_service import get_superadmin_key
 
     env = _read_env()
     secrets_payload = {
@@ -523,11 +526,18 @@ async def create_backup_key(
         "ENCRYPTION_SALT": env.get("ENCRYPTION_SALT", ""),
         "DB_ENCRYPTION_KEY": env.get("DB_ENCRYPTION_KEY", ""),
     }
-    backup = create_password_backup(secrets_payload, password)
+    plaintext = json.dumps(secrets_payload, sort_keys=True).encode("utf-8")
+
+    sa_key = await get_superadmin_key(db)
+    if sa_key is None or not sa_key.private_key_enc:
+        raise HTTPException(500, "Superadmin PGP key is not provisioned yet.")
+
+    backup = pgp.pgp_sign_and_encrypt(plaintext, password, sa_key.private_key_enc)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return {
         "filename": f"gnukontrolr-secrets-backup-{stamp}.key",
         "content": backup,
+        "fingerprint": sa_key.fingerprint,
     }
 
 
@@ -536,18 +546,18 @@ async def restore_backup_key(
     body: dict,
     user: User = Depends(require_superadmin),
 ):
-    """Restore panel secrets from a .key backup produced by /backup-key."""
+    """Restore panel secrets from a PGP-signed .key produced by /backup-key."""
     content = (body or {}).get("content", "")
     password = (body or {}).get("password", "")
     if not content or not password:
         raise HTTPException(400, "Both 'content' and 'password' are required.")
 
-    from app.crypto_core import restore_password_backup
-    from cryptography.exceptions import InvalidTag
+    from app import pgp
 
     try:
-        secrets_payload = restore_password_backup(content, password)
-    except (InvalidTag, ValueError, KeyError, json.JSONDecodeError):
+        plaintext = pgp.pgp_symmetric_decrypt(content, password)
+        secrets_payload = json.loads(plaintext.decode("utf-8"))
+    except Exception:  # noqa: BLE001 — wrong password / tampered / malformed
         raise HTTPException(400, "Invalid backup key or wrong password.")
 
     env = _read_env()

@@ -113,6 +113,23 @@ These are stored in `.env` (permissions 600).
 - TLS: **ECDSA / Ed25519** ciphers (RSA suites removed)
 - DKIM: RSA-2048 retained **only** for RFC 6376 mail interop (documented exception)
 
+## OpenPGP (PGP) key infrastructure
+
+- Every user (superadmin and ordinary users) gets an **OpenPGP keypair** generated
+  automatically at account creation (UID = their email address).
+- The superadmin's key is the panel **master signing key** (first user = master).
+- Every ordinary user's key carries an **endorsement signature** from the
+  superadmin's master key, binding `{email, fingerprint}` (web-of-trust).
+- User private keys are stored **encrypted at rest** (AES-256-GCM) in the
+  `user_pgp_keys` table; public keys + fingerprints are exposed via
+  `GET /api/users/{id}/pgp-key` and `GET /api/users/me`.
+- The **`.key` secrets backup** is PGP **signed + password-encrypted** (OpenPGP
+  symmetric AES-256 + superadmin signature); `POST /api/setup/backup-key` returns
+  `{filename, content, fingerprint}` and `/restore-key` decrypts it.
+- Every PGP action is attributable to the actor's **fingerprint** via
+  `user_id → user_pgp_keys.fingerprint`.
+- Implementation: `pysequoia` (Rust Sequoia PGP bindings).
+
 ## WebSocket Security
 
 - AI WebSocket uses short-lived (30s), single-use `ws_token` (M12-style)
