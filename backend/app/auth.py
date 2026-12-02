@@ -31,9 +31,11 @@ def _is_weak_signing_key(key: str) -> bool:
     kl = key.lower()
     return (
         key in _WEAK_KEYS
+        or "change" in kl
         or "changeme" in kl
-        or "change_me" in kl
-        or "change-me" in kl
+        or "replace" in kl
+        or "placeholder" in kl
+        or "example" in kl
         or len(key) < 32
     )
 

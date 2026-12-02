@@ -11,6 +11,15 @@ import sys
 _DB_ENCRYPTION_KEY = os.environ.get("DB_ENCRYPTION_KEY", "").strip()
 _IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").lower() == "production"
 
+if _DB_ENCRYPTION_KEY and _IS_PRODUCTION:
+    from app.crypto_core import is_weak_secret
+
+    if is_weak_secret(_DB_ENCRYPTION_KEY):
+        raise SystemExit(
+            "FATAL: DB_ENCRYPTION_KEY is a placeholder/weak value in production. "
+            "Set a strong random DB_ENCRYPTION_KEY."
+        )
+
 _SQLCIPHER_AVAILABLE = False
 if _DB_ENCRYPTION_KEY:
     try:

@@ -31,6 +31,7 @@ from app.crypto_core import (
     aead_encrypt,
     blind_index as _blind_index,
     derive_subkeys,
+    is_weak_secret,
 )
 
 log = logging.getLogger("webpanel")
@@ -46,6 +47,13 @@ if not _ENCRYPTION_KEY:
 
 _IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").lower() == "production"
 
+if _IS_PRODUCTION and is_weak_secret(_ENCRYPTION_KEY):
+    log.critical(
+        "FATAL: ENCRYPTION_KEY is a placeholder/weak value in production. "
+        "Set a strong random ENCRYPTION_KEY (>=16 chars, not a template value)."
+    )
+    raise SystemExit("Refusing to start with a weak ENCRYPTION_KEY in production.")
+
 # H12: ENCRYPTION_SALT is required — fail if not set (no hardcoded fallback).
 _ENCRYPTION_SALT = os.environ.get("ENCRYPTION_SALT", "")
 if not _ENCRYPTION_SALT:
@@ -60,6 +68,12 @@ if not _ENCRYPTION_SALT:
     )
     _SALT = _ENCRYPTION_KEY.encode()
 else:
+    if _IS_PRODUCTION and is_weak_secret(_ENCRYPTION_SALT):
+        log.critical(
+            "FATAL: ENCRYPTION_SALT is a placeholder/weak value in production. "
+            "Set a strong random ENCRYPTION_SALT."
+        )
+        raise SystemExit("Refusing to start with a weak ENCRYPTION_SALT in production.")
     _SALT = _ENCRYPTION_SALT.encode()
 
 # New (current) key material: AES-256-GCM field key + HMAC blind-index key.

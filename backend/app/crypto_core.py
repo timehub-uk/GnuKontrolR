@@ -114,6 +114,26 @@ def is_blind_index(value: str) -> bool:
     return bool(value) and value.startswith("bidx:")
 
 
+def is_weak_secret(value: str) -> bool:
+    """Return True if *value* looks like a placeholder or predictable secret.
+
+    Used to fail closed on template values (`change_this_...`, `REPLACE_ME`,
+    `<your-key>`, …) that would otherwise produce a forgeable/predictable key.
+    """
+    kl = value.lower()
+    return (
+        "change" in kl
+        or "changeme" in kl
+        or "replace" in kl
+        or "placeholder" in kl
+        or "example" in kl
+        or "your_" in kl
+        or "your-" in kl
+        or "<" in kl
+        or len(value) < 16
+    )
+
+
 # ── Post-quantum hybrid (ML-KEM-768 + X25519) ────────────────────────────────
 _PQ_SUITE = hpke.Suite(
     kem=hpke.KEM.MLKEM768_X25519,
