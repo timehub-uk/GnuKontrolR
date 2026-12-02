@@ -48,9 +48,18 @@ SERVER_IP=1.2.3.4
 MYSQL_ROOT_PASSWORD=<random>
 POSTGRES_PASSWORD=<random>
 SECRET_KEY=<random>
+ENCRYPTION_KEY=<random>
+ENCRYPTION_SALT=<random>
+DB_ENCRYPTION_KEY=<random>
 PDNS_API_KEY=<random>
+ENVIRONMENT=production
 DOCKER_SOCK_GID=129
 ```
+
+The four encryption keys (`SECRET_KEY`, `ENCRYPTION_KEY`, `ENCRYPTION_SALT`,
+`DB_ENCRYPTION_KEY`) are required in production — the panel fails closed if they
+are missing or still set to template placeholders. Back them up via the
+**Secrets Backup** panel (PGP-signed `.key`) in the first-run setup wizard.
 
 ## Post-Install
 

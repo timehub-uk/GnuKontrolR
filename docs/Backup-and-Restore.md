@@ -17,6 +17,21 @@ This creates a timestamped backup directory at `/opt/gnukontrolr/backups/YYYYMMD
 | `env.bak` | Copy of `.env` |
 | `volumes.txt` | List of Docker volumes |
 
+### Secrets Backup (.key)
+
+The panel secrets (`SECRET_KEY`, `ENCRYPTION_KEY`, `ENCRYPTION_SALT`,
+`DB_ENCRYPTION_KEY`) can be backed up to a **PGP-signed, password-encrypted
+`.key`** file (recommended — store it offline, e.g. in a password manager):
+
+- **UI:** first-run **Setup Wizard → Change Default Secrets → Backup Key** panel,
+  or via the API below.
+- **API:**
+  - `POST /api/setup/backup-key` `{"password": "..."}` → `{"filename", "content", "fingerprint"}`
+  - `POST /api/setup/restore-key` `{"content": "...", "password": "..."}` → restores secrets to `.env`
+
+The `.key` is signed with the superadmin's OpenPGP master key (attributable to its
+fingerprint) and encrypted with your password (OpenPGP symmetric AES-256).
+
 ### What's Not Included
 
 - **Docker volumes** — MySQL data, PostgreSQL data, Redis data are NOT backed up by default

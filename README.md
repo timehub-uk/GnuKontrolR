@@ -22,7 +22,9 @@ Built with FastAPI + React + Docker. Every site runs in its own isolated contain
 | **Files** | In-browser file manager + syntax-highlighted viewer |
 | **Terminal** | Browser-based SSH terminal (WebSocket) |
 | **Backups** | Rolling config snapshots (Nginx/PHP/SSL/env) with one-click restore |
-| **Security** | Live security advisor, auto-fix headers, SSL audit, open-port scanner |
+| **Secrets Backup** | Password-encrypted + PGP-signed `.key` backup of all panel secrets, with restore |
+| **PGP Keys** | Per-user OpenPGP keypair (email UID) at signup, superadmin-endorsed, stored encrypted at rest |
+| **Security** | Live security advisor, auto-fix headers, SSL audit, open-port scanner, fail2ban, geo-block |
 | **Activity Log** | Per-user request history, IP hashing, UUID event IDs for tracing |
 | **Monitoring** | Prometheus + Grafana dashboards (CPU, memory, disk, per-container stats) |
 | **Users** | Multi-tier roles: superadmin / admin / reseller / user |
@@ -81,7 +83,7 @@ MySQL 8          — customer databases (per-domain isolated schemas)
 Redis 7          — shared cache, session store
 Postfix          — outbound SMTP relay
 Dovecot          — IMAP / POP3 mail delivery
-FastAPI          — control panel REST API (Python 3.12)
+FastAPI          — control panel REST API (Python 3.14)
 React 18         — frontend SPA (Vite + Tailwind CSS)
 Prometheus       — metrics scraper (host + containers)
 Grafana          — live dashboards
@@ -102,13 +104,15 @@ Each customer site runs in a dedicated container (`webpanel/php-site:8.2`) with:
 
 - **Authentication:** JWT access (15 min) + refresh (7 days) with rotation and Redis blacklist; httpOnly/SameSite=Strict cookies; CSRF header check; session idle timeout.
 - **MFA:** TOTP (SHA-256) enforced for admin/superadmin roles (`MFA_REQUIRED_ROLES`); recovery codes supported.
-- **Encryption at rest:** Field-level Fernet encryption for all PII (names, addresses, phone, VAT, notes, company, city, state, country); AI provider credentials encrypted.
-- **Audit logging:** Per-user request history with UUID event IDs and hashed IPs.
+- **Encryption at rest:** Field-level **AES-256-GCM** (authenticated) for all PII with per-field AAD context binding; keyed-HMAC **blind indexes** for username/email (no plaintext identifiers); keys derived via PBKDF2-HMAC-SHA512 → HKDF-SHA512. SQLCipher whole-database encryption **fail-closed in production**.
+- **Post-quantum:** HPKE **ML-KEM-768 + X25519** hybrid key encapsulation for backup/DEK wrapping.
+- **Asymmetric keys:** RSA removed (SSH → Ed25519, TLS → ECDSA/Ed25519); DKIM retains RSA-2048 only for RFC 6376 interop.
+- **OpenPGP:** every user gets an OpenPGP keypair (UID = email) at account creation; the superadmin's master key endorses each user's key; private keys stored encrypted at rest; the `.key` secrets backup is PGP-signed + password-encrypted.
+- **Audit logging:** Per-user request history with UUID event IDs and keyed-HMAC IP pseudonyms.
 - **Security advisor:** Live CVE feed, ClamAV scanner, fail2ban, geo-blocking, container isolation.
 - **Internal tooling:** `/api/internal/security-audit` and `/api/internal/debug` (admin-only) for automated security review and diagnostics.
-- **Compliance:** See `COMPLIANCE.md` for SOC 2 / GDPR / ISO 27001 / NIST / CMMC readiness matrix.
-- **Secrets:** dotenvx encrypted env; secrets only via `dotenvx set`. No secrets in `VITE_`/`NEXT_PUBLIC_`.
-- **Dependencies:** 0 known vulnerabilities (pip-audit + npm audit). All 27 Dependabot PRs resolved.
+- **Compliance:** See `COMPLIANCE.md` for SOC 2 / GDPR / CCPA-CPRA / ISO 27001 / NIST / CMMC / DoD IL4 / Def Stan readiness matrix.
+- **Secrets:** dotenvx encrypted env; secrets only via `dotenvx set`. No secrets in `VITE_`/`NEXT_PUBLIC_`. Weak/template secrets are rejected at startup.
 
 ## Management
 
@@ -126,6 +130,25 @@ bash setup.sh reset-pass      # reset a user's password
 bash setup.sh add-user        # add a panel user (prompts for role)
 bash setup.sh uninstall       # remove containers (data volumes kept)
 ```
+
+---
+
+## Secrets Backup & Recovery
+
+The panel generates four secrets on first install — `SECRET_KEY`, `ENCRYPTION_KEY`,
+`ENCRYPTION_SALT`, `DB_ENCRYPTION_KEY` — and provisions an OpenPGP keypair for
+every user. You can back up the secrets to a **PGP-signed, password-encrypted
+`.key`** file:
+
+- **UI:** the first-run Setup Wizard ("Change Default Secrets") shows a
+  **Backup Key** panel — set a password and download the `.key`.
+- **API:** `POST /api/setup/backup-key` `{password}` → `{filename, content, fingerprint}`;
+  `POST /api/setup/restore-key` `{content, password}` restores them to `.env`.
+
+The `.key` is both signed (with the superadmin's PGP master key, so it's
+attributable to its fingerprint) and password-encrypted (OpenPGP symmetric
+AES-256). Every user's PGP public key + fingerprint is available via
+`GET /api/users/{id}/pgp-key`.
 
 ---
 
@@ -157,17 +180,23 @@ GnuKontrolR/
 ├── docker-compose.yml       Full service stack definition
 ├── .env.example             Environment variable template
 │
-├── backend/                 FastAPI application (Python 3.12)
+├── backend/                 FastAPI application (Python 3.14, Debian Trixie)
 │   ├── Dockerfile           Multi-stage build → slim runtime image
 │   ├── requirements.txt     Python dependencies (pinned versions)
 │   └── app/
 │       ├── main.py          App entry point, middleware, Prometheus metrics
 │       ├── auth.py          JWT tokens, password hashing, role guards
-│       ├── database.py      SQLAlchemy async engine + session factory
+│       ├── database.py      SQLAlchemy async engine + session factory (SQLCipher)
+│       ├── crypto_core.py   AES-256-GCM, PBKDF2/HKDF, blind index, ML-KEM hybrid
+│       ├── encrypt.py       Field-level AES-256-GCM + legacy Fernet compat
+│       ├── pgp.py           OpenPGP (pysequoia) keygen, sign, encrypt
+│       ├── pgp_service.py   Per-user PGP key provisioning + superadmin endorsement
+│       ├── migrations.py    Idempotent at-rest-encryption backfill
 │       ├── cache.py         Redis cache layer with graceful fallback
 │       ├── models/          SQLAlchemy ORM models
-│       │   ├── user.py      User + Role enum
+│       │   ├── user.py      User + Role enum (+ blind-index columns)
 │       │   ├── domain.py    Domain + DomainType/Status enums
+│       │   ├── pgp_key.py   UserPgpKey — per-user OpenPGP keys (encrypted at rest)
 │       │   ├── container_port.py  Persistent port allocations
 │       │   └── request_log.py     Per-user activity log entries
 │       └── routers/         API route handlers (one file per feature)

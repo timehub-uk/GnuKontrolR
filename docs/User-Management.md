@@ -47,3 +47,18 @@ sudo bash setup.sh cmd_reset_pass
 ## Support PIN
 
 Each user can have a support PIN for identity verification. Users set this in their profile settings. The PIN is stored as a bcrypt hash.
+
+## PGP Keys
+
+Every user (superadmin and ordinary users) automatically gets an **OpenPGP
+keypair** generated at account creation, with their email address as the key's
+user ID:
+
+- The **superadmin's** key is the panel master signing key (the first user).
+- Each ordinary user's key carries an **endorsement signature** from the
+  superadmin's master key, binding the user's email to their fingerprint.
+- Private keys are stored **encrypted at rest** (AES-256-GCM).
+
+Download a user's public key from **Users → key icon**, or via
+`GET /api/users/{id}/pgp-key`. The current user's fingerprint is exposed at
+`GET /api/users/me` (`pgp_fingerprint`).
