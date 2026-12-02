@@ -134,6 +134,57 @@ def is_weak_secret(value: str) -> bool:
     )
 
 
+# ── Password-encrypted secrets backup (.key) ─────────────────────────────────
+# "Military-grade" backup: AES-256-GCM keyed by PBKDF2-HMAC-SHA256(password),
+# base64-encoded as a portable, self-describing .key payload.
+
+_BACKUP_AAD = b"gnukontrolr-secrets-backup-v1"
+_BACKUP_KDF_ITER = 600_000
+
+
+def create_password_backup(secrets: dict, password: str) -> str:
+    """Encrypt a dict of secrets with *password* and return a base64 .key string."""
+    salt = os.urandom(16)
+    nonce = os.urandom(12)
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(), length=32, salt=salt, iterations=_BACKUP_KDF_ITER
+    )
+    key = kdf.derive(password.encode("utf-8"))
+    plaintext = json.dumps(secrets, sort_keys=True).encode("utf-8")
+    ct = AESGCM(key).encrypt(nonce, plaintext, _BACKUP_AAD)
+    payload = json.dumps(
+        {
+            "v": 1,
+            "kdf": "pbkdf2-sha256",
+            "iter": _BACKUP_KDF_ITER,
+            "salt": base64.b64encode(salt).decode("ascii"),
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "ct": base64.b64encode(ct).decode("ascii"),
+        }
+    ).encode("utf-8")
+    return base64.b64encode(payload).decode("ascii")
+
+
+def restore_password_backup(content: str, password: str) -> dict:
+    """Decrypt a .key produced by :func:`create_password_backup`. Returns the secrets dict.
+
+    Raises ``cryptography.exceptions.InvalidTag`` on a wrong password or tampering.
+    """
+    payload = json.loads(base64.b64decode(content.encode("ascii")))
+    salt = base64.b64decode(payload["salt"])
+    nonce = base64.b64decode(payload["nonce"])
+    ct = base64.b64decode(payload["ct"])
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=int(payload.get("iter", _BACKUP_KDF_ITER)),
+    )
+    key = kdf.derive(password.encode("utf-8"))
+    plaintext = AESGCM(key).decrypt(nonce, ct, _BACKUP_AAD)
+    return json.loads(plaintext.decode("utf-8"))
+
+
 # ── Post-quantum hybrid (ML-KEM-768 + X25519) ────────────────────────────────
 _PQ_SUITE = hpke.Suite(
     kem=hpke.KEM.MLKEM768_X25519,

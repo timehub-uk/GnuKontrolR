@@ -121,6 +121,93 @@ const STEPS = [
   },
 ];
 
+function BackupKeyPanel() {
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+
+  const generate = async () => {
+    if (password.length < 8) {
+      toast.error('Backup password must be at least 8 characters');
+      return;
+    }
+    if (password !== confirm) {
+      toast.error('Passwords do not match');
+      return;
+    }
+    setGenerating(true);
+    try {
+      const { data } = await api.post('/api/setup/backup-key', { password });
+      const blob = new Blob([data.content], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = data.filename || 'gnukontrolr-secrets-backup.key';
+      a.click();
+      URL.revokeObjectURL(url);
+      setDownloaded(true);
+      toast.success('Backup key downloaded — store it offline, encrypted.');
+    } catch (err) {
+      toast.error('Failed to create backup key: ' + (err?.response?.data?.detail || err.message));
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-3">
+      <div className="flex items-center gap-2">
+        <Key size={16} className="text-amber-400" />
+        <h4 className="text-sm font-semibold text-ink-primary">Backup Key (.key)</h4>
+      </div>
+      <p className="text-xs text-ink-muted leading-relaxed">
+        Download a password-encrypted backup of your panel secrets
+        (<span className="font-mono">SECRET_KEY</span>, <span className="font-mono">ENCRYPTION_KEY</span>,
+        <span className="font-mono">ENCRYPTION_SALT</span>, <span className="font-mono">DB_ENCRYPTION_KEY</span>).
+        The file is protected with <strong>AES-256-GCM</strong> (military-grade) keyed from your password.
+      </p>
+      <div>
+        <label className="block text-xs font-medium text-ink-muted mb-1">Backup Password</label>
+        <input
+          className="input w-full text-sm"
+          type="password"
+          placeholder="At least 8 characters"
+          value={password}
+          onChange={e => setPassword(e.target.value)}
+        />
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-ink-muted mb-1">Confirm Password</label>
+        <input
+          className="input w-full text-sm"
+          type="password"
+          placeholder="Repeat backup password"
+          value={confirm}
+          onChange={e => setConfirm(e.target.value)}
+        />
+      </div>
+      <button
+        onClick={generate}
+        disabled={generating}
+        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium
+                   bg-amber-500 hover:bg-amber-400 text-black transition-colors disabled:opacity-50"
+      >
+        {generating ? (
+          <><Loader size={14} className="animate-spin" /> Generating…</>
+        ) : (
+          <><Download size={14} /> Download Backup Key (.key)</>
+        )}
+      </button>
+      {downloaded && (
+        <p className="text-xs text-amber-300 flex items-center gap-1">
+          <Check size={12} /> Backup key saved. Keep it and your password in a safe place.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SecretsStep({ onDone, stepState, markStep }) {
   const [adminPassword, setAdminPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -276,6 +363,7 @@ function SecretsStep({ onDone, stepState, markStep }) {
       >
         {saving ? 'Saving…' : 'Apply Secrets'}
       </button>
+      <BackupKeyPanel />
       {stepState?.secrets_changed && (
         <div className="flex items-center gap-2 text-ok text-sm">
           <Check size={14} /> Secrets updated

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import secrets
@@ -496,6 +497,65 @@ async def rotate_secrets(
         "password_updated": bool(new_password),
         "restart_required": True,
     }
+
+
+@router.post("/backup-key")
+async def create_backup_key(
+    body: dict,
+    user: User = Depends(require_superadmin),
+):
+    """Generate a password-encrypted backup of the panel secrets.
+
+    Encrypts SECRET_KEY / ENCRYPTION_KEY / ENCRYPTION_SALT / DB_ENCRYPTION_KEY
+    with the caller's password (AES-256-GCM keyed by PBKDF2-HMAC-SHA256) and
+    returns a base64 `.key` payload the admin can download and store offline.
+    """
+    password = (body or {}).get("password", "")
+    if not isinstance(password, str) or len(password) < 8:
+        raise HTTPException(400, "Backup password must be at least 8 characters.")
+
+    from app.crypto_core import create_password_backup
+
+    env = _read_env()
+    secrets_payload = {
+        "SECRET_KEY": env.get("SECRET_KEY", ""),
+        "ENCRYPTION_KEY": env.get("ENCRYPTION_KEY", ""),
+        "ENCRYPTION_SALT": env.get("ENCRYPTION_SALT", ""),
+        "DB_ENCRYPTION_KEY": env.get("DB_ENCRYPTION_KEY", ""),
+    }
+    backup = create_password_backup(secrets_payload, password)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return {
+        "filename": f"gnukontrolr-secrets-backup-{stamp}.key",
+        "content": backup,
+    }
+
+
+@router.post("/restore-key")
+async def restore_backup_key(
+    body: dict,
+    user: User = Depends(require_superadmin),
+):
+    """Restore panel secrets from a .key backup produced by /backup-key."""
+    content = (body or {}).get("content", "")
+    password = (body or {}).get("password", "")
+    if not content or not password:
+        raise HTTPException(400, "Both 'content' and 'password' are required.")
+
+    from app.crypto_core import restore_password_backup
+    from cryptography.exceptions import InvalidTag
+
+    try:
+        secrets_payload = restore_password_backup(content, password)
+    except (InvalidTag, ValueError, KeyError, json.JSONDecodeError):
+        raise HTTPException(400, "Invalid backup key or wrong password.")
+
+    env = _read_env()
+    for key in ("SECRET_KEY", "ENCRYPTION_KEY", "ENCRYPTION_SALT", "DB_ENCRYPTION_KEY"):
+        if secrets_payload.get(key):
+            env[key] = secrets_payload[key]
+    _write_env(env)
+    return {"restored": list(secrets_payload.keys()), "restart_required": True}
 
 
 # ── fail2ban jail installer ────────────────────────────────────────────────────

@@ -119,6 +119,36 @@ class TestDictEncryption(unittest.TestCase):
         self.assertEqual(data, decrypt_dict(enc, fields, context="users"))
 
 
+class TestPasswordBackup(unittest.TestCase):
+    def test_roundtrip(self):
+        secrets = {
+            "SECRET_KEY": "a" * 40,
+            "ENCRYPTION_KEY": "b" * 40,
+            "ENCRYPTION_SALT": "c" * 40,
+            "DB_ENCRYPTION_KEY": "d" * 40,
+        }
+        key = crypto_core.create_password_backup(
+            secrets, "correct horse battery staple"
+        )
+        self.assertEqual(
+            secrets,
+            crypto_core.restore_password_backup(key, "correct horse battery staple"),
+        )
+
+    def test_wrong_password_rejected(self):
+        key = crypto_core.create_password_backup({"k": "v" * 20}, "right password")
+        with self.assertRaises(Exception):
+            crypto_core.restore_password_backup(key, "wrong password")
+
+    def test_tamper_detected(self):
+        key = crypto_core.create_password_backup({"k": "v" * 20}, "pw123456")
+        raw = bytearray(base64.b64decode(key))
+        raw[-1] ^= 0xFF
+        tampered = base64.b64encode(bytes(raw)).decode()
+        with self.assertRaises(Exception):
+            crypto_core.restore_password_backup(tampered, "pw123456")
+
+
 class TestPostQuantumHybrid(unittest.TestCase):
     def test_seal_open_roundtrip(self):
         kp = crypto_core.generate_pq_keypair()
