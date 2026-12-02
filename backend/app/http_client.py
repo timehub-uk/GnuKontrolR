@@ -3,6 +3,7 @@ Shared httpx client factory with container API request signing.
 All outbound requests from the panel identify as GnuKontrolR-Browser.
 Container API calls get HMAC-signed request/response pairs to prevent MITM.
 """
+
 import hmac
 import hashlib
 import json
@@ -15,6 +16,18 @@ import httpx
 PANEL_UA = "GnuKontrolR-Browser/1.0"
 CONTAINER_API_TOKEN = os.environ.get("CONTAINER_API_TOKEN", "")
 
+# Reject a placeholder/weak global container token in production: it is used as
+# the auth fallback for containers whose per-domain token is NULL, so a known
+# placeholder would let a tenant authenticate to a legacy victim container.
+if CONTAINER_API_TOKEN and os.environ.get("ENVIRONMENT", "").lower() == "production":
+    from app.crypto_core import is_weak_secret
+
+    if is_weak_secret(CONTAINER_API_TOKEN):
+        raise SystemExit(
+            "FATAL: CONTAINER_API_TOKEN is a placeholder/weak value in production. "
+            "Set a strong random CONTAINER_API_TOKEN (or remove it to require per-domain tokens)."
+        )
+
 
 def _sign_data(key: str, *parts: bytes) -> str:
     mac = hmac.new(key.encode(), b"", hashlib.sha256)
@@ -23,14 +36,18 @@ def _sign_data(key: str, *parts: bytes) -> str:
     return mac.hexdigest()
 
 
-def sign_request(token: str, method: str, path: str, body: bytes = b"") -> tuple[str, str]:
+def sign_request(
+    token: str, method: str, path: str, body: bytes = b""
+) -> tuple[str, str]:
     """Return (request_id, signature) for a unique signed request."""
     request_id = secrets.token_hex(16)
     sig = _sign_data(token, method.encode(), path.encode(), request_id.encode(), body)
     return request_id, sig
 
 
-def verify_response_signature(token: str, request_id: str, body: bytes, sig: str) -> bool:
+def verify_response_signature(
+    token: str, request_id: str, body: bytes, sig: str
+) -> bool:
     """Verify the container's response signature matches."""
     expected = _sign_data(token, request_id.encode(), b"|", body)
     return hmac.compare_digest(sig, expected)
@@ -67,7 +84,9 @@ class _SignedClient(httpx.AsyncClient):
         if is_container:
             resp_sig = response.headers.get("X-Response-Signature", "")
             if resp_sig:
-                if not verify_response_signature(CONTAINER_API_TOKEN, rid, response.content, resp_sig):
+                if not verify_response_signature(
+                    CONTAINER_API_TOKEN, rid, response.content, resp_sig
+                ):
                     raise httpx.HTTPStatusError(
                         "Response signature mismatch — possible MITM attack",
                         request=response.request,
