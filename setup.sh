@@ -508,6 +508,27 @@ EOF
 		ok ".env exists — skipping generation"
 	fi
 
+	# ── Upgrade path: ensure the at-rest-encryption keys exist ────────────────
+	# Pre-existing .env files (written before the encryption hardening) lack
+	# ENCRYPTION_SALT / DB_ENCRYPTION_KEY; production startup fails closed
+	# without them. Backfill any missing keys here so upgrades keep working.
+	if ! grep -q '^ENCRYPTION_SALT=' .env 2>/dev/null; then
+		echo "ENCRYPTION_SALT=$(gen_secret | head -c 64)" >>.env
+		ok "Backfilled missing ENCRYPTION_SALT"
+	fi
+	if ! grep -q '^DB_ENCRYPTION_KEY=' .env 2>/dev/null; then
+		echo "DB_ENCRYPTION_KEY=$(gen_secret | head -c 64)" >>.env
+		ok "Backfilled missing DB_ENCRYPTION_KEY"
+	fi
+	if ! grep -q '^ENCRYPTION_KEY=' .env 2>/dev/null; then
+		echo "ENCRYPTION_KEY=$(gen_secret)" >>.env
+		ok "Backfilled missing ENCRYPTION_KEY"
+	fi
+	if ! grep -q '^ENVIRONMENT=' .env 2>/dev/null; then
+		echo "ENVIRONMENT=production" >>.env
+		ok "Backfilled missing ENVIRONMENT=production"
+	fi
+
 	# Always sync PDNS_API_KEY from .env → pdns.conf
 	PDNS_KEY_LIVE=$(grep '^PDNS_API_KEY=' .env | cut -d= -f2-)
 	if [[ -n "$PDNS_KEY_LIVE" ]] && [[ -f docker/powerdns/pdns.conf ]]; then

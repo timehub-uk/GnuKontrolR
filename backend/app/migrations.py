@@ -7,7 +7,8 @@ keyed-HMAC blind-index columns so login/email-uniqueness keep working without
 persisting plaintext.
 
 Safe to run repeatedly: any row already encrypted (``enc2:``/``enc:``) or
-already hashed is skipped.
+already hashed is skipped. Hash backfill is independent of encryption state so
+rows that are already encrypted but missing a hash still get one.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import logging
 
 from sqlalchemy import text
 
-from app.encrypt import blind_index, encrypt_field
+from app.encrypt import blind_index, decrypt_field, encrypt_field
 
 log = logging.getLogger("webpanel.migrate")
 
@@ -25,6 +26,14 @@ _ENC_PREFIXES = ("enc2:", "enc:")
 
 def _is_encrypted(value: str | None) -> bool:
     return bool(value) and value.startswith(_ENC_PREFIXES)
+
+
+def _plaintext(value: str | None, context: str) -> str | None:
+    """Return the plaintext for a stored value (idempotent on plaintext)."""
+    if not value:
+        return None
+    plain = decrypt_field(value, context=context)
+    return None if plain == "[decryption error]" else plain
 
 
 async def _backfill_column(conn, table: str, column: str, context: str) -> int:
@@ -55,18 +64,26 @@ async def run_data_migrations(conn) -> dict:
     for uid, username, email, username_hash, email_hash in res.fetchall():
         sets: list[str] = []
         params: dict = {}
+
+        # Encrypt plaintext values for storage.
         if username and not _is_encrypted(username):
             sets.append("username = :u")
             params["u"] = encrypt_field(username, context="users.username")
-            if not username_hash:
-                sets.append("username_hash = :uh")
-                params["uh"] = blind_index(username)
         if email and not _is_encrypted(email):
             sets.append("email = :e")
             params["e"] = encrypt_field(email, context="users.email")
-            if not email_hash:
-                sets.append("email_hash = :eh")
-                params["eh"] = blind_index(email, lowercase=True)
+
+        # Backfill hash whenever NULL — independent of encryption state — using
+        # the decrypted plaintext so the hash maps the real value.
+        plain_username = _plaintext(username, "users.username")
+        plain_email = _plaintext(email, "users.email")
+        if plain_username and not username_hash:
+            sets.append("username_hash = :uh")
+            params["uh"] = blind_index(plain_username)
+        if plain_email and not email_hash:
+            sets.append("email_hash = :eh")
+            params["eh"] = blind_index(plain_email, lowercase=True)
+
         if sets:
             params["id"] = uid
             await conn.execute(
@@ -129,7 +146,9 @@ async def run_data_migrations(conn) -> dict:
     counts["ai_activity_log"] = ai_migrated
 
     # ── Enforce uniqueness on the blind-index columns (existing DBs lack the
-    #    ORM-level unique constraint when the columns were added dynamically). ──
+    #    ORM-level unique constraint when the columns were added dynamically).
+    #    Failure is loud (ERROR) — a collision means duplicate identifiers
+    #    survive, which an operator must resolve by hand. ────────────────────
     for name, col in (
         ("uq_users_username_hash", "username_hash"),
         ("uq_users_email_hash", "email_hash"),
@@ -138,8 +157,15 @@ async def run_data_migrations(conn) -> dict:
             await conn.execute(
                 text(f"CREATE UNIQUE INDEX IF NOT EXISTS {name} ON users({col})")
             )
-        except Exception as exc:  # noqa: BLE001 — duplicate values would fail here
-            log.warning("Could not create unique index %s: %s", name, exc)
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "Could not create unique index %s on users(%s): %s — "
+                "duplicate %s values may exist; resolve manually.",
+                name,
+                col,
+                exc,
+                col,
+            )
 
     if any(counts.values()):
         log.info("Data migration (at-rest encryption backfill) applied: %s", counts)

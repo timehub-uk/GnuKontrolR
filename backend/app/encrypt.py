@@ -187,6 +187,8 @@ def _init_legacy_ciphers():
         ciphers.append(_make_legacy_fernet(key, _LEGACY_SALT))
         if _ENCRYPTION_SALT:
             ciphers.append(_make_legacy_fernet(key, _ENCRYPTION_SALT.encode()))
+        # Pre-ENCRYPTION_SALT dev deployments used ENCRYPTION_KEY itself as the salt.
+        ciphers.append(_make_legacy_fernet(key, key.encode()))
     _legacy_ciphers = ciphers
 
 

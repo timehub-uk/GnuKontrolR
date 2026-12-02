@@ -116,10 +116,14 @@ class User(Base):
 # Keep username_hash / email_hash in sync with their plaintext source on every
 # write, so login lookup and email uniqueness work without persisting plaintext.
 # The BlindIndexString type decorator HMACs the value at bind time.
+#
+# The hash is recomputed unconditionally (not only when NULL): a rename or GDPR
+# erasure changes username/email, and the blind index MUST track the new value —
+# otherwise the old login name keeps resolving and the erased pseudonym survives.
 @event.listens_for(User, "before_insert")
 @event.listens_for(User, "before_update")
 def _populate_blind_indexes(mapper, connection, target):
-    if target.username is not None and target.username_hash is None:
+    if target.username is not None:
         target.username_hash = target.username
-    if target.email is not None and target.email_hash is None:
+    if target.email is not None:
         target.email_hash = target.email
