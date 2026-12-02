@@ -427,9 +427,10 @@ services:
       - SECRET_KEY=${SECRET_KEY:-change_me_in_production}
       - SERVER_IP=${SERVER_IP}
       - PANEL_DOMAIN=${PANEL_DOMAIN}
-      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - ENCRYPTION_SALT=${ENCRYPTION_SALT}
+      - DB_ENCRYPTION_KEY=${DB_ENCRYPTION_KEY}
       - DKIM_KEYS_DIR=/etc/opendkim/keys
       - MYSQL_HOST=mysql
       - MYSQL_PASSWORD=${MYSQL_PASSWORD:-changeme_mysql}
