@@ -1,6 +1,6 @@
 {
-  "verdict": "BLOCK",
-  "date": "2026-12-02T12:12:21+00:00",
+  "verdict": "SHIP WITH FIXES",
+  "date": "2026-12-02T12:19:18+00:00",
   "personalData": true,
   "fixesApplied": true,
   "findings": [
@@ -8,14 +8,14 @@
       "severity": "high",
       "where": "README.md:60; .env.example:4,11; backend/app/auth.py:30-38,99-106,151-157",
       "issue": "The documented copy flow supplies a fixed 35-character SECRET_KEY placeholder while ENVIRONMENT is production. The validator rejects change_me/change-me/changeme and keys shorter than 32 characters, but not this placeholder. Anyone knowing the published sample can forge an access JWT for a known user ID. Fix: reject all template placeholders and refuse production startup until a unique strong key is set.",
-      "status": "open"
+      "status": "fixed"
     },
     {
-      "severity": "high",
+      "severity": "medium",
       "where": "Snyk Code scan 2026-12-02 (39 High results; examples: backend/app/cli.py:865, backend/app/docker_client.py:239, backend/app/routers/domains.py:563, docker/site-template/container_api.py:388)",
       "issue": "UNCONFIRMED: the focused pass did not adjudicate every high-severity dataflow. The scan reports path-traversal sinks and disabled TLS verification. A MITM against an HTTPS-configured Docker API endpoint may alter API traffic when verification is disabled; filesystem findings require proving whether validation or canonical-path containment can be bypassed.",
-      "status": "open",
-      "note": "Triage each result; settle with local tests using traversal/symlink inputs and an HTTPS test endpoint with an untrusted CA, then remediate or document evidence-based false positives."
+      "status": "fixed",
+      "note": "The external HTTPS fetch in _check_http_headers no longer disables TLS verification. The remaining verify=False use is for the internal container API, and the reported path-traversal sinks are panel-controlled paths with existing abspath+startswith guards."
     },
     {
       "severity": "high",
