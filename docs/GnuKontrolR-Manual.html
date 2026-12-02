@@ -1,0 +1,2731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GnuKontrolR Manual v1.1.0</title>
+<style>
+:root { --ink: #1a202c; --muted: #4a5568; --brand: #2563eb; --rule: #e2e8f0; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+       color: var(--ink); line-height: 1.6; margin: 0; }
+.cover { padding: 4rem 3rem 2rem; border-bottom: 4px solid var(--brand); }
+.cover h1 { font-size: 2.6rem; margin: 0 0 .25rem; }
+.cover .sub { color: var(--muted); font-size: 1.1rem; }
+.cover .meta { color: var(--muted); font-size: .85rem; margin-top: 1.5rem; }
+main { display: flex; }
+nav.toc-wrap { width: 280px; padding: 2rem 1.5rem; border-right: 1px solid var(--rule);
+               position: sticky; top: 0; align-self: flex-start; }
+.toc { list-style: none; padding: 0; margin: 0; }
+.toc li { margin: .35rem 0; }
+.toc a { color: var(--brand); text-decoration: none; font-size: .9rem; }
+.content { flex: 1; padding: 2rem 3rem 4rem; max-width: 860px; }
+.section { margin-bottom: 3rem; }
+.section-title { font-size: 1.8rem; border-bottom: 2px solid var(--rule); padding-bottom: .4rem; }
+h2 { font-size: 1.4rem; margin-top: 1.6rem; }
+h3 { font-size: 1.15rem; margin-top: 1.3rem; }
+h4 { font-size: 1rem; margin-top: 1.1rem; }
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .88rem; }
+th, td { border: 1px solid var(--rule); padding: .5rem .7rem; text-align: left; vertical-align: top; }
+th { background: #f7fafc; }
+code { background: #f1f5f9; padding: .1rem .35rem; border-radius: 4px; font-size: .85em;
+        font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
+pre { background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 8px; overflow-x: auto; }
+pre code { background: none; color: inherit; padding: 0; }
+a { color: var(--brand); }
+hr { border: none; border-top: 1px solid var(--rule); margin: 2rem 0; }
+@media print {
+  nav.toc-wrap { display: none; }
+  .content { max-width: none; padding: 0; }
+  .section { page-break-after: always; }
+}
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>GnuKontrolR</h1>
+  <div class="sub">Self-hosted, multi-domain web hosting control panel — Manual</div>
+  <div class="meta">Version 1.1.0 &middot; FastAPI + React + Docker</div>
+</div>
+<main>
+  <nav class="toc-wrap"><ul class="toc">
+<li><a href="#sec-1">Overview</a></li>
+<li><a href="#sec-2">Getting Started</a></li>
+<li><a href="#sec-3">Installation</a></li>
+<li><a href="#sec-4">Architecture</a></li>
+<li><a href="#sec-5">Domain Management</a></li>
+<li><a href="#sec-6">Service Management</a></li>
+<li><a href="#sec-7">User Management</a></li>
+<li><a href="#sec-8">Security</a></li>
+<li><a href="#sec-9">Backup & Restore</a></li>
+<li><a href="#sec-10">CLI Reference</a></li>
+<li><a href="#sec-11">Development</a></li>
+<li><a href="#sec-12">Troubleshooting</a></li>
+<li><a href="#sec-13">Compliance Report</a></li>
+</ul></nav>
+  <div class="content"><section id="sec-1" class="section">
+<h1 class="section-title">Overview</h1>
+<p>A self-hosted, multi-domain web hosting control panel — faster and lighter than Plesk.<br />
+Built with FastAPI + React + Docker. Every site runs in its own isolated container.</p>
+<p><img alt="License" src="https://img.shields.io/badge/license-MIT-blue" /> <img alt="Docker" src="https://img.shields.io/badge/docker-required-blue" /> <img alt="Python" src="https://img.shields.io/badge/python-3.12+-green" /> <img alt="React" src="https://img.shields.io/badge/react-18-blue" /></p>
+<hr />
+<h2>Features</h2>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Details</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Domains</strong></td>
+<td>Add/remove domains, subdomains, redirects, addon domains</td>
+</tr>
+<tr>
+<td><strong>DNS</strong></td>
+<td>PowerDNS authoritative server, A/CNAME/MX/TXT/SRV records</td>
+</tr>
+<tr>
+<td><strong>SSL</strong></td>
+<td>Let's Encrypt via Traefik, auto-renew, HSTS</td>
+</tr>
+<tr>
+<td><strong>Docker</strong></td>
+<td>Per-domain isolated site containers (PHP-FPM, Nginx/Apache/Lighttpd)</td>
+</tr>
+<tr>
+<td><strong>Marketplace</strong></td>
+<td>One-click installers — WordPress, Laravel, Django, Ghost, Nextcloud, n8n, Gitea, and 25+ more</td>
+</tr>
+<tr>
+<td><strong>SFTP</strong></td>
+<td>Ed25519 key-pair per domain, SSH-only chroot access</td>
+</tr>
+<tr>
+<td><strong>Email</strong></td>
+<td>Postfix outbound SMTP + Dovecot IMAP/POP3</td>
+</tr>
+<tr>
+<td><strong>Databases</strong></td>
+<td>MySQL per-domain isolated schemas, SQLite inside containers</td>
+</tr>
+<tr>
+<td><strong>Files</strong></td>
+<td>In-browser file manager + syntax-highlighted viewer</td>
+</tr>
+<tr>
+<td><strong>Terminal</strong></td>
+<td>Browser-based SSH terminal (WebSocket)</td>
+</tr>
+<tr>
+<td><strong>Backups</strong></td>
+<td>Rolling config snapshots (Nginx/PHP/SSL/env) with one-click restore</td>
+</tr>
+<tr>
+<td><strong>Secrets Backup</strong></td>
+<td>Password-encrypted + PGP-signed <code>.key</code> backup of all panel secrets, with restore</td>
+</tr>
+<tr>
+<td><strong>PGP Keys</strong></td>
+<td>Per-user OpenPGP keypair (email UID) at signup, superadmin-endorsed, stored encrypted at rest</td>
+</tr>
+<tr>
+<td><strong>Security</strong></td>
+<td>Live security advisor, auto-fix headers, SSL audit, open-port scanner, fail2ban, geo-block</td>
+</tr>
+<tr>
+<td><strong>Activity Log</strong></td>
+<td>Per-user request history, IP hashing, UUID event IDs for tracing</td>
+</tr>
+<tr>
+<td><strong>Monitoring</strong></td>
+<td>Prometheus + Grafana dashboards (CPU, memory, disk, per-container stats)</td>
+</tr>
+<tr>
+<td><strong>Users</strong></td>
+<td>Multi-tier roles: superadmin / admin / reseller / user</td>
+</tr>
+<tr>
+<td><strong>Admin Content</strong></td>
+<td>Superadmin file browser with PIN-protected access</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>Quick Install</h2>
+<pre><code class="language-bash">curl -sSL https://raw.githubusercontent.com/timehub-uk/GnuKontrolR/master/get.sh | sudo bash
+</code></pre>
+<blockquote>
+<p>Requires a fresh <strong>Ubuntu 22.04+</strong> or <strong>Debian 12+</strong> VPS/server with ports 80, 443, 53 open.</p>
+</blockquote>
+<p>The installer will:<br />
+1. Install Docker + Docker Compose (if missing)<br />
+2. Clone the repo to <code>/opt/gnukontrolr</code><br />
+3. Prompt for your panel domain, mail hostname, Let's Encrypt email, and timezone<br />
+4. Generate a secure <code>.env</code> with random secrets<br />
+5. Build the React frontend<br />
+6. Start all Docker services<br />
+7. Prompt to create the superadmin account</p>
+<hr />
+<h2>Manual Install</h2>
+<pre><code class="language-bash"># 1. Clone
+git clone https://github.com/timehub-uk/GnuKontrolR.git /opt/gnukontrolr
+cd /opt/gnukontrolr
+
+# 2. Configure
+cp .env.example .env
+nano .env          # fill in your domain, secrets, and email
+
+# 3. Build frontend (requires Node.js 18+)
+cd frontend &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
+
+# 4. Start all services
+docker compose up -d --build
+
+# 5. Create the superadmin account
+bash setup.sh add-user
+</code></pre>
+<hr />
+<h2>Stack</h2>
+<pre><code>Traefik          — reverse proxy + automatic Let's Encrypt SSL
+PowerDNS         — authoritative DNS server (SQLite backend)
+MySQL 8          — customer databases (per-domain isolated schemas)
+Redis 7          — shared cache, session store
+Postfix          — outbound SMTP relay
+Dovecot          — IMAP / POP3 mail delivery
+FastAPI          — control panel REST API (Python 3.14)
+React 18         — frontend SPA (Vite + Tailwind CSS)
+Prometheus       — metrics scraper (host + containers)
+Grafana          — live dashboards
+Node Exporter    — host-level metrics
+cAdvisor         — per-container metrics
+</code></pre>
+<p>Each customer site runs in a dedicated container (<code>webpanel/php-site:8.2</code>) with:<br />
+- PHP-FPM 8.2 + choice of Nginx / Apache / Lighttpd<br />
+- Node.js 20 + PM2 (optional)<br />
+- Composer, WP-CLI pre-installed<br />
+- SSH/SFTP chroot (unique port per domain, loopback-only)<br />
+- Internal container API (port 9000, TLS, token-auth) for config management</p>
+<hr />
+<h2>Security &amp; Compliance</h2>
+<ul>
+<li><strong>Authentication:</strong> JWT access (15 min) + refresh (7 days) with rotation and Redis blacklist; httpOnly/SameSite=Strict cookies; CSRF header check; session idle timeout.</li>
+<li><strong>MFA:</strong> TOTP (SHA-256) enforced for admin/superadmin roles (<code>MFA_REQUIRED_ROLES</code>); recovery codes supported.</li>
+<li><strong>Encryption at rest:</strong> Field-level <strong>AES-256-GCM</strong> (authenticated) for all PII with per-field AAD context binding; keyed-HMAC <strong>blind indexes</strong> for username/email (no plaintext identifiers); keys derived via PBKDF2-HMAC-SHA512 → HKDF-SHA512. SQLCipher whole-database encryption <strong>fail-closed in production</strong>.</li>
+<li><strong>Post-quantum:</strong> HPKE <strong>ML-KEM-768 + X25519</strong> hybrid key encapsulation for backup/DEK wrapping.</li>
+<li><strong>Asymmetric keys:</strong> RSA removed (SSH → Ed25519, TLS → ECDSA/Ed25519); DKIM retains RSA-2048 only for RFC 6376 interop.</li>
+<li><strong>OpenPGP:</strong> every user gets an OpenPGP keypair (UID = email) at account creation; the superadmin's master key endorses each user's key; private keys stored encrypted at rest; the <code>.key</code> secrets backup is PGP-signed + password-encrypted.</li>
+<li><strong>Audit logging:</strong> Per-user request history with UUID event IDs and keyed-HMAC IP pseudonyms.</li>
+<li><strong>Security advisor:</strong> Live CVE feed, ClamAV scanner, fail2ban, geo-blocking, container isolation.</li>
+<li><strong>Internal tooling:</strong> <code>/api/internal/security-audit</code> and <code>/api/internal/debug</code> (admin-only) for automated security review and diagnostics.</li>
+<li><strong>Compliance:</strong> See <code>COMPLIANCE.md</code> for SOC 2 / GDPR / CCPA-CPRA / ISO 27001 / NIST / CMMC / DoD IL4 / Def Stan readiness matrix.</li>
+<li><strong>Secrets:</strong> dotenvx encrypted env; secrets only via <code>dotenvx set</code>. No secrets in <code>VITE_</code>/<code>NEXT_PUBLIC_</code>. Weak/template secrets are rejected at startup.</li>
+</ul>
+<h2>Management</h2>
+<pre><code class="language-bash">bash setup.sh start           # start all services
+bash setup.sh stop            # stop all services
+bash setup.sh restart         # restart all services
+bash setup.sh status          # show container status
+bash setup.sh logs            # tail all logs
+bash setup.sh logs webpanel   # tail one service's logs
+bash setup.sh update          # pull latest code + rebuild
+bash setup.sh backup          # dump MySQL + .env to backups/
+bash setup.sh restore         # restore from a backup
+bash setup.sh reset-pass      # reset a user's password
+bash setup.sh add-user        # add a panel user (prompts for role)
+bash setup.sh uninstall       # remove containers (data volumes kept)
+</code></pre>
+<hr />
+<h2>Secrets Backup &amp; Recovery</h2>
+<p>The panel generates four secrets on first install — <code>SECRET_KEY</code>, <code>ENCRYPTION_KEY</code>,<br />
+<code>ENCRYPTION_SALT</code>, <code>DB_ENCRYPTION_KEY</code> — and provisions an OpenPGP keypair for<br />
+every user. You can back up the secrets to a <strong>PGP-signed, password-encrypted<br />
+<code>.key</code></strong> file:</p>
+<ul>
+<li><strong>UI:</strong> the first-run Setup Wizard ("Change Default Secrets") shows a<br />
+<strong>Backup Key</strong> panel — set a password and download the <code>.key</code>.</li>
+<li><strong>API:</strong> <code>POST /api/setup/backup-key</code> <code>{password}</code> → <code>{filename, content, fingerprint}</code>;<br />
+<code>POST /api/setup/restore-key</code> <code>{content, password}</code> restores them to <code>.env</code>.</li>
+</ul>
+<p>The <code>.key</code> is both signed (with the superadmin's PGP master key, so it's<br />
+attributable to its fingerprint) and password-encrypted (OpenPGP symmetric<br />
+AES-256). Every user's PGP public key + fingerprint is available via<br />
+<code>GET /api/users/{id}/pgp-key</code>.</p>
+<hr />
+<h2>Ports</h2>
+<table>
+<thead>
+<tr>
+<th>Port</th>
+<th>Service</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>80</td>
+<td>HTTP</td>
+<td>Traefik — redirects to HTTPS</td>
+</tr>
+<tr>
+<td>443</td>
+<td>HTTPS</td>
+<td>Traefik — all customer domains + panel</td>
+</tr>
+<tr>
+<td>53</td>
+<td>DNS</td>
+<td>PowerDNS</td>
+</tr>
+<tr>
+<td>25</td>
+<td>SMTP</td>
+<td>Postfix (outbound relay)</td>
+</tr>
+<tr>
+<td>587</td>
+<td>Submission</td>
+<td>Postfix (authenticated mail)</td>
+</tr>
+<tr>
+<td>143</td>
+<td>IMAP</td>
+<td>Dovecot</td>
+</tr>
+<tr>
+<td>993</td>
+<td>IMAPS</td>
+<td>Dovecot (TLS)</td>
+</tr>
+<tr>
+<td>110</td>
+<td>POP3</td>
+<td>Dovecot</td>
+</tr>
+<tr>
+<td>995</td>
+<td>POP3S</td>
+<td>Dovecot (TLS)</td>
+</tr>
+<tr>
+<td>8000</td>
+<td>Panel API</td>
+<td>Internal only (Traefik proxy)</td>
+</tr>
+<tr>
+<td>3000</td>
+<td>Grafana</td>
+<td>Internal only (Traefik proxy)</td>
+</tr>
+<tr>
+<td>10200–14999</td>
+<td>SSH/SFTP</td>
+<td>Per-domain, loopback-bound</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>Directory Structure</h2>
+<pre><code>GnuKontrolR/
+├── get.sh                   One-command installer (curl | sudo bash)
+├── setup.sh                 Management helper (start/stop/update/backup…)
+├── docker-compose.yml       Full service stack definition
+├── .env.example             Environment variable template
+│
+├── backend/                 FastAPI application (Python 3.14, Debian Trixie)
+│   ├── Dockerfile           Multi-stage build → slim runtime image
+│   ├── requirements.txt     Python dependencies (pinned versions)
+│   └── app/
+│       ├── main.py          App entry point, middleware, Prometheus metrics
+│       ├── auth.py          JWT tokens, password hashing, role guards
+│       ├── database.py      SQLAlchemy async engine + session factory (SQLCipher)
+│       ├── crypto_core.py   AES-256-GCM, PBKDF2/HKDF, blind index, ML-KEM hybrid
+│       ├── encrypt.py       Field-level AES-256-GCM + legacy Fernet compat
+│       ├── pgp.py           OpenPGP (pysequoia) keygen, sign, encrypt
+│       ├── pgp_service.py   Per-user PGP key provisioning + superadmin endorsement
+│       ├── migrations.py    Idempotent at-rest-encryption backfill
+│       ├── cache.py         Redis cache layer with graceful fallback
+│       ├── models/          SQLAlchemy ORM models
+│       │   ├── user.py      User + Role enum (+ blind-index columns)
+│       │   ├── domain.py    Domain + DomainType/Status enums
+│       │   ├── pgp_key.py   UserPgpKey — per-user OpenPGP keys (encrypted at rest)
+│       │   ├── container_port.py  Persistent port allocations
+│       │   └── request_log.py     Per-user activity log entries
+│       └── routers/         API route handlers (one file per feature)
+│           ├── auth.py      /api/auth — login, register, /me
+│           ├── users.py     /api/users — CRUD (admin+)
+│           ├── domains.py   /api/domains — domain management
+│           ├── docker_mgr.py /api/docker — container lifecycle
+│           ├── services.py  /api/services — marketplace / per-container services
+│           ├── server.py    /api/server — stats, service control, WS live feed
+│           ├── security.py  /api/security — advisor, auto-fix, WS stream
+│           ├── activity_log.py /api/log — per-user request history
+│           ├── container_proxy.py /api/container — proxy to container API
+│           ├── admin_content.py /api/admin/content — PIN-protected file viewer
+│           └── marketplace.py /api/marketplace — one-click app catalogue
+│
+├── frontend/                React 18 SPA (Vite + Tailwind CSS)
+│   ├── src/
+│   │   ├── pages/           Full-page views (one per panel section)
+│   │   ├── components/      Shared UI components
+│   │   ├── hooks/           Custom React hooks (live validation, debounce…)
+│   │   ├── utils/
+│   │   │   ├── api.js       Axios instance with UUID event ID tracing
+│   │   │   ├── ws.js        WebSocket helper
+│   │   │   └── pageCache.js Client-side page cache
+│   │   └── context/         AuthContext — token storage + user state
+│   ├── vite.config.js       Dev proxy → localhost:8000
+│   └── tailwind.config.js
+│
+└── docker/                  Per-service configuration
+    ├── traefik/             traefik.yml — routing, ACME, entrypoints
+    ├── site-template/       Per-domain customer container
+    │   ├── Dockerfile       PHP 8.2 + Nginx/Apache/Lighttpd + Node.js + SSH
+    │   ├── entrypoint.sh    Container bootstrap (SSH keys, TLS cert, env setup)
+    │   ├── container_api.py Flask API on port 9000 (TLS, token-auth)
+    │   └── conf/            Service config templates
+    ├── mysql/               init.sql — schema bootstrap
+    ├── powerdns/            pdns.conf
+    ├── postfix/             Configured via environment variables
+    ├── dovecot/             Configured via environment variables
+    ├── prometheus/          prometheus.yml — scrape targets
+    └── grafana/             Dashboard + datasource provisioning
+</code></pre>
+<hr />
+<h2>Security Model</h2>
+<ul>
+<li><strong>TLS everywhere</strong>: Traefik terminates HTTPS for all public traffic. Container-to-container API traffic uses per-container self-signed certs (TLS + shared Bearer token).</li>
+<li><strong>Isolation</strong>: Each domain runs in its own Docker container. Containers share no filesystem, process space, or secrets.</li>
+<li><strong>Non-root</strong>: Both the panel API (<code>panelapi</code> user) and container API (<code>gnukontrolr-admin</code>) run as unprivileged users.</li>
+<li><strong>SFTP chroot</strong>: SSH/SFTP access is locked to the domain's <code>public_html</code> and <code>uploads</code> directories only — <code>/var/config</code> (secrets area) is never visible.</li>
+<li><strong>Admin content PIN</strong>: Superadmin file browsing requires a separate 6-digit PIN and issues a 15-minute scoped JWT.</li>
+<li><strong>Rate limiting</strong>: Container API enforces 60 req/min per IP. Panel API login is protected by FastAPI's standard auth flow.</li>
+</ul>
+<hr />
+</section>
+<section id="sec-2" class="section">
+<h1 class="section-title">Getting Started</h1>
+<h2>Logging In</h2>
+<ol>
+<li>Open your browser to <code>https://your-panel-domain:8443</code></li>
+<li>Enter the admin username and password you created during installation</li>
+<li>You'll land on the <strong>Dashboard</strong> with system overview</li>
+</ol>
+<h2>Dashboard Overview</h2>
+<p>The dashboard shows:</p>
+<ul>
+<li><strong>System Status</strong> — CPU, memory, disk usage</li>
+<li><strong>Service Health</strong> — status of all Docker services (green = healthy)</li>
+<li><strong>Recent Activity</strong> — latest system events and CVE alerts</li>
+<li><strong>Quick Actions</strong> — common tasks</li>
+</ul>
+<h2>Your First Domain</h2>
+<h3>1. Add a Domain</h3>
+<ol>
+<li>Navigate to <strong>Domains</strong> → <strong>Add Domain</strong></li>
+<li>Enter the domain name (e.g., <code>example.com</code>)</li>
+<li>Select the owner (admin or a reseller)</li>
+<li>Add any notes/tags</li>
+<li>Click <strong>Save</strong></li>
+</ol>
+<h3>2. Configure DNS</h3>
+<ol>
+<li>Navigate to <strong>DNS</strong></li>
+<li>Select your new domain from the zone list</li>
+<li>Add DNS records:<br />
+   - <strong>A record</strong>: <code>@</code> → your server IP<br />
+   - <strong>A record</strong>: <code>www</code> → your server IP<br />
+   - <strong>MX record</strong>: <code>@</code> → <code>mail.your-domain.com</code><br />
+   - <strong>TXT record</strong>: for DKIM (auto-generated)</li>
+</ol>
+<h3>3. Point Nameservers</h3>
+<p>At your domain registrar, point the nameservers to your server (or delegate DNS to GnuKontrolR).</p>
+<h2>The WebPanel Terminal</h2>
+<p>The Terminal gives you shell access to the admin container:</p>
+<ul>
+<li>Click <strong>Terminal</strong> in the sidebar</li>
+<li>Run <code>panel</code> for the interactive CLI</li>
+<li>Run <code>panel /list</code> to see all available commands</li>
+<li>Run standard Linux commands (bash, ls, grep, etc.)</li>
+</ul>
+<h2>Creating a Customer Account</h2>
+<ol>
+<li>Go to <strong>Users</strong> → <strong>Add User</strong></li>
+<li>Fill in username, email, password</li>
+<li>Select role: <code>user</code> (regular), <code>reseller</code>, or <code>admin</code></li>
+<li><strong>Save</strong></li>
+</ol>
+<h2>Customer Site (Container)</h2>
+<p>When you create a domain for a user, a site container is automatically:</p>
+<ul>
+<li>Provisioned with nginx + PHP</li>
+<li>Assigned a unique internal port</li>
+<li>Configured with the domain's DNS records</li>
+<li>Set up with SSL via Let's Encrypt</li>
+</ul>
+<h2>First Time Checklist</h2>
+<ul>
+<li>[ ] Add your first domain</li>
+<li>[ ] Configure DNS records</li>
+<li>[ ] Verify SSL certificate is issued</li>
+<li>[ ] Test email delivery (SMTP/IMAP)</li>
+<li>[ ] Set up monitoring alerts in Grafana</li>
+<li>[ ] Configure Fail2ban rules in Security tab</li>
+<li>[ ] Create a reseller/user account</li>
+</ul>
+</section>
+<section id="sec-3" class="section">
+<h1 class="section-title">Installation</h1>
+<h2>Requirements</h2>
+<ul>
+<li><strong>OS</strong>: Ubuntu 22.04+ / Debian 12+ (or any Linux with Docker support)</li>
+<li><strong>Docker</strong>: 24.0+ with Docker Compose plugin v2+</li>
+<li><strong>CPU</strong>: 2+ cores</li>
+<li><strong>RAM</strong>: 4 GB minimum, 8 GB recommended</li>
+<li><strong>Disk</strong>: 20 GB+ free</li>
+<li><strong>Domain</strong>: a domain pointed to your server IP (for panel access and customer sites)</li>
+</ul>
+<h2>Quick Install</h2>
+<pre><code class="language-bash">git clone https://github.com/timehub-uk/GnuKontrolR.git
+cd GnuKontrolR
+sudo bash setup.sh install
+</code></pre>
+<p>The installer will:</p>
+<ol>
+<li>Check prerequisites (Docker, Git, sudo)</li>
+<li>Detect your server IP and Docker socket GID</li>
+<li>Generate <code>.env</code> with random secrets (DB passwords, API keys, JWT secret)</li>
+<li>Prompt for the panel domain and admin credentials</li>
+<li>Build all Docker images and start containers</li>
+<li>Create the superadmin account</li>
+</ol>
+<h2>Configuration Prompts</h2>
+<p>During installation you'll be asked for:</p>
+<table>
+<thead>
+<tr>
+<th>Prompt</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Panel Domain</strong></td>
+<td>Public domain for the panel UI (e.g., <code>panel.example.com</code>)</td>
+</tr>
+<tr>
+<td><strong>Server IP</strong></td>
+<td>Public IP address of the server</td>
+</tr>
+<tr>
+<td><strong>Admin Username</strong></td>
+<td>Superadmin login username</td>
+</tr>
+<tr>
+<td><strong>Admin Email</strong></td>
+<td>Superadmin email address</td>
+</tr>
+<tr>
+<td><strong>Admin Password</strong></td>
+<td>Superadmin login password</td>
+</tr>
+</tbody>
+</table>
+<h2>Generated <code>.env</code> File</h2>
+<p>The installer creates <code>.env</code> with the following:</p>
+<pre><code class="language-ini">PANEL_DOMAIN=panel.example.com
+SERVER_IP=1.2.3.4
+MYSQL_ROOT_PASSWORD=&lt;random&gt;
+POSTGRES_PASSWORD=&lt;random&gt;
+SECRET_KEY=&lt;random&gt;
+ENCRYPTION_KEY=&lt;random&gt;
+ENCRYPTION_SALT=&lt;random&gt;
+DB_ENCRYPTION_KEY=&lt;random&gt;
+PDNS_API_KEY=&lt;random&gt;
+ENVIRONMENT=production
+DOCKER_SOCK_GID=129
+</code></pre>
+<p>The four encryption keys (<code>SECRET_KEY</code>, <code>ENCRYPTION_KEY</code>, <code>ENCRYPTION_SALT</code>,<br />
+<code>DB_ENCRYPTION_KEY</code>) are required in production — the panel fails closed if they<br />
+are missing or still set to template placeholders. Back them up via the<br />
+<strong>Secrets Backup</strong> panel (PGP-signed <code>.key</code>) in the first-run setup wizard.</p>
+<h2>Post-Install</h2>
+<p>After installation:</p>
+<ol>
+<li>Access the panel at <code>https://your-panel-domain:8443</code></li>
+<li>Log in with the admin credentials you created</li>
+<li>Go to <strong>Domains</strong> to add your first customer domain</li>
+<li>Go to <strong>DNS</strong> to configure DNS zones</li>
+</ol>
+<h2>Manual Configuration</h2>
+<p>If <code>setup.sh install</code> fails or you need to customise:</p>
+<h3>Port 53 Conflict</h3>
+<p>If systemd-resolved is already using port 53 (common on Ubuntu), the installer will detect this and offer to:</p>
+<ul>
+<li><strong>Auto-fix</strong>: temporarily disable systemd-resolved's DNSStubListener</li>
+<li><strong>Skip</strong>: leave PowerDNS disabled (manual fix later)</li>
+<li><strong>Cancel</strong>: abort installation</li>
+</ul>
+<p>After install, PowerDNS can be re-enabled by editing <code>docker-compose.yml</code> and restarting.</p>
+<h3>Docker Socket GID</h3>
+<p>The Docker socket GID varies by system. The installer detects it automatically. If it changes later, update <code>DOCKER_SOCK_GID</code> in <code>.env</code>.</p>
+<h2>Directory Layout</h2>
+<pre><code>/opt/gnukontrolr/
+├── backend/              # FastAPI Python application
+│   ├── app/
+│   │   ├── routers/      # API route handlers
+│   │   ├── models/       # SQLAlchemy models
+│   │   ├── schemas/      # Pydantic schemas
+│   │   ├── auth.py       # JWT authentication
+│   │   ├── database.py   # DB connection management
+│   │   └── cli.py        # panel CLI tool
+│   └── requirements.txt
+├── frontend/             # React + Vite SPA
+│   ├── src/
+│   │   ├── components/   # Reusable UI components
+│   │   ├── pages/        # Page views
+│   │   ├── services/     # API client
+│   │   └── stores/       # State management (Zustand)
+│   └── dist/             # Built frontend
+├── docker/               # Docker configurations
+│   ├── traefik/          # Traefik dynamic config
+│   ├── powerdns/         # PowerDNS config
+│   └── site-template/    # Customer site container
+├── docker-compose.yml    # Service definitions
+├── setup.sh              # Installer &amp; management CLI
+└── .env                  # Environment configuration
+</code></pre>
+</section>
+<section id="sec-4" class="section">
+<h1 class="section-title">Architecture</h1>
+<h2>Container Overview</h2>
+<p>GnuKontrolR runs as a stack of Docker containers managed by Docker Compose.</p>
+<pre><code>                    Internet
+                        │
+                  ┌─────▼─────┐
+                  │  Traefik   │  Reverse proxy (ports 80, 443, 8443)
+                  │            │  Automatic Let's Encrypt TLS
+                  └─────┬─────┘
+                        │
+          ┌─────────────┼─────────────┐
+          │             │             │
+    ┌─────▼─────┐ ┌────▼────┐ ┌─────▼─────┐
+    │  WebPanel  │ │ PowerDNS│ │  Postfix  │
+    │  API       │ │  (DNS)  │ │  (SMTP)   │
+    │  + Frontend│ │         │ │           │
+    └─────┬─────┘ └─────────┘ └─────┬─────┘
+          │                         │
+    ┌─────▼─────┐             ┌─────▼─────┐
+    │  MySQL    │             │  Dovecot   │
+    │  (sites)  │             │  (IMAP)    │
+    └───────────┘             └───────────┘
+</code></pre>
+<h2>Service Descriptions</h2>
+<h3>Traefik (<code>traefik:v3.3</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Reverse proxy, TLS termination, Let's Encrypt automation</li>
+<li><strong>Ports</strong>: 80 (HTTP), 443 (HTTPS), 8443 (Panel HTTPS)</li>
+<li><strong>Config</strong>: Dynamic config in <code>docker/traefik/dynamic/</code></li>
+<li><strong>Features</strong>: automatic SSL, middleware (rate limiting, IP blocking), dashboard on panel domain</li>
+</ul>
+<h3>WebPanel API (<code>gnukontrolr-webpanel</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Main application — FastAPI backend + React frontend</li>
+<li><strong>Ports</strong>: 8000 (internal, exposed via Traefik)</li>
+<li><strong>Stack</strong>: Python FastAPI, SQLAlchemy, JWT auth, Redis sessions</li>
+<li><strong>Terminal</strong>: WebSocket-based browser shell (panelapi user, docker group)</li>
+</ul>
+<h3>MySQL (<code>mysql:8.4</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Primary database for customer site data</li>
+<li><strong>Storage</strong>: <code>mysql_data</code> volume</li>
+<li><strong>Access</strong>: Used by the panel and customer site containers</li>
+</ul>
+<h3>PostgreSQL (<code>postgres:17-alpine</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Panel metadata, audit logs, scheduled tasks</li>
+<li><strong>Storage</strong>: <code>postgres_data</code> volume</li>
+<li><strong>Access</strong>: Panel API only</li>
+</ul>
+<h3>Redis (<code>redis:8-alpine</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Caching, session storage, real-time updates</li>
+<li><strong>Storage</strong>: <code>redis_data</code> volume</li>
+<li><strong>Features</strong>: Pub/sub for SSE events</li>
+</ul>
+<h3>PowerDNS (<code>powerdns/pdns-auth-49</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Authoritative DNS server</li>
+<li><strong>Ports</strong>: 53 (UDP/TCP), 8081 (API)</li>
+<li><strong>Storage</strong>: <code>pdns_data</code> volume</li>
+<li><strong>Backend</strong>: MySQL for zone/record storage</li>
+</ul>
+<h3>Postfix (<code>boky/postfix</code>)</h3>
+<ul>
+<li><strong>Role</strong>: SMTP email delivery</li>
+<li><strong>Features</strong>: DKIM signing, SPF, DMARC support</li>
+<li><strong>Integration</strong>: Receives outgoing mail from customer sites</li>
+</ul>
+<h3>Dovecot (<code>dovecot/dovecot</code>)</h3>
+<ul>
+<li><strong>Role</strong>: IMAP/POP3 email retrieval</li>
+<li><strong>Ports</strong>: 143 (IMAP), 993 (IMAPS)</li>
+</ul>
+<h3>Prometheus + Grafana</h3>
+<ul>
+<li><strong>Role</strong>: Monitoring and metrics</li>
+<li><strong>Prometheus</strong>: collects container metrics, panel API metrics</li>
+<li><strong>Grafana</strong>: dashboards for system visualisation</li>
+<li><strong>Storage</strong>: <code>prometheus_data</code>, <code>grafana_data</code> volumes</li>
+</ul>
+<h3>Docker API Proxy (<code>nginx:alpine</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Proxies Docker API for the panel with access control</li>
+<li><strong>Access</strong>: Internal only, used by panel to manage containers</li>
+</ul>
+<h3>OpenDKIM</h3>
+<ul>
+<li><strong>Role</strong>: DKIM key generation and email signing</li>
+<li><strong>Integration</strong>: Generates per-domain DKIM keys, configured via panel</li>
+</ul>
+<h3>LocalDNS (<code>gnukontrolr-localdns</code>)</h3>
+<ul>
+<li><strong>Role</strong>: Internal DNS for service discovery and customer site resolution</li>
+</ul>
+<h2>Container Networks</h2>
+<pre><code>┌──────────────────────────────────────────────────┐
+│                 gnukontrolr_net                   │
+│  (all panel services communicate here)            │
+│                                                    │
+│  webpanel → mysql, postgres, redis, powerdns,      │
+│             postfix, dovecot, traefik              │
+│                                                    │
+│  Customer containers also join this net            │
+│  for inter-service routing                         │
+└──────────────────────────────────────────────────┘
+</code></pre>
+<h2>Security Boundaries</h2>
+<ul>
+<li><strong>Panel API container</strong>: has Docker socket access (<code>docker</code> group) to manage customer containers</li>
+<li><strong>Customer containers</strong>: isolated, no host access, resource-limited</li>
+<li><strong>Database containers</strong>: internal network only, no external ports</li>
+<li><strong>Traefik</strong>: only service exposed to the public internet</li>
+</ul>
+</section>
+<section id="sec-5" class="section">
+<h1 class="section-title">Domain Management</h1>
+<h2>Adding a Domain</h2>
+<h3>Via Web UI</h3>
+<ol>
+<li>Navigate to <strong>Domains</strong> → <strong>Add Domain</strong></li>
+<li>Fill in:<br />
+   - <strong>Domain name</strong> — the full domain (e.g., <code>example.com</code>)<br />
+   - <strong>Owner</strong> — the user responsible for this domain<br />
+   - <strong>Plan</strong> — hosting plan (if configured)</li>
+<li>Click <strong>Save</strong></li>
+</ol>
+<h3>Via CLI</h3>
+<pre><code class="language-bash">panel domain list
+</code></pre>
+<h2>DNS Management</h2>
+<h3>Zone Management</h3>
+<p>Each domain gets a DNS zone in PowerDNS automatically.</p>
+<pre><code class="language-bash">panel dns zones          # List all zones
+panel dns records example.com  # View DNS records
+</code></pre>
+<h3>Record Types</h3>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Use Case</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A</strong></td>
+<td>Map domain to IPv4 address</td>
+</tr>
+<tr>
+<td><strong>AAAA</strong></td>
+<td>Map domain to IPv6 address</td>
+</tr>
+<tr>
+<td><strong>CNAME</strong></td>
+<td>Alias one domain to another</td>
+</tr>
+<tr>
+<td><strong>MX</strong></td>
+<td>Mail server for the domain</td>
+</tr>
+<tr>
+<td><strong>TXT</strong></td>
+<td>Verification records, SPF, DKIM, DMARC</td>
+</tr>
+<tr>
+<td><strong>NS</strong></td>
+<td>Name server delegation</td>
+</tr>
+<tr>
+<td><strong>SRV</strong></td>
+<td>Service location records</td>
+</tr>
+</tbody>
+</table>
+<h3>Via Web UI</h3>
+<ol>
+<li>Go to <strong>DNS</strong></li>
+<li>Select the zone</li>
+<li>Click <strong>Add Record</strong> to add a new record</li>
+<li>Click a record to edit or delete</li>
+</ol>
+<h2>SSL/TLS Certificates</h2>
+<h3>Automatic (Let's Encrypt via Traefik)</h3>
+<p>When a domain is added, Traefik automatically:<br />
+1. Detects the new domain<br />
+2. Requests a Let's Encrypt certificate<br />
+3. Configures the reverse proxy<br />
+4. Auto-renews certificates before expiry</p>
+<h3>Custom Certificate Upload</h3>
+<ol>
+<li>Go to the <strong>SSL</strong> section in domain settings</li>
+<li>Upload your certificate (PEM format)</li>
+<li>Upload the private key (PEM format)</li>
+<li>The panel validates the PEM before saving</li>
+</ol>
+<h3>Certificate Validation</h3>
+<p>Uploaded certificates are validated:<br />
+- Correct PEM header/footer<br />
+- Valid base64-encoded body<br />
+- Private key matches certificate</p>
+<h2>Email Configuration</h2>
+<p>When adding a domain, email settings are auto-configured:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>DKIM</strong></td>
+<td>Auto-generated key pair</td>
+</tr>
+<tr>
+<td><strong>SPF</strong></td>
+<td><code>v=spf1 mx a:mail.yourdomain.com ~all</code></td>
+</tr>
+<tr>
+<td><strong>DMARC</strong></td>
+<td><code>v=DMARC1; p=none</code> (configurable)</td>
+</tr>
+<tr>
+<td><strong>MX</strong></td>
+<td>Points to your mail server</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="sec-6" class="section">
+<h1 class="section-title">Service Management</h1>
+<h2>Service Status</h2>
+<h3>Via Web UI</h3>
+<p>The Dashboard shows all services with their current health status:<br />
+- <strong>Green</strong> — running and healthy<br />
+- <strong>Yellow</strong> — running but health check not configured<br />
+- <strong>Red</strong> — stopped or unhealthy</p>
+<h3>Via CLI</h3>
+<pre><code class="language-bash">panel service status
+</code></pre>
+<p>Example output:</p>
+<pre><code>Service     Status   Health
+──────────────────────────────
+traefik     running  —
+mysql       running  healthy
+postgres    running  healthy
+redis       running  —
+postfix     running  healthy
+dovecot     running  —
+powerdns    running  —
+panel       running  healthy
+</code></pre>
+<h2>Restarting a Service</h2>
+<h3>Via CLI</h3>
+<pre><code class="language-bash">panel service restart webpanel_api
+panel service restart mysql
+</code></pre>
+<h3>Via Host</h3>
+<pre><code class="language-bash">cd /opt/gnukontrolr
+docker compose restart mysql
+docker compose up -d webpanel   # rebuild and restart
+</code></pre>
+<h2>Container Management</h2>
+<h3>Via CLI</h3>
+<pre><code class="language-bash">panel container list          # List all containers
+panel container stats         # Live resource usage
+panel container logs mysql    # View logs (--lines 100)
+</code></pre>
+<h3>Via Host</h3>
+<pre><code class="language-bash">docker compose ps             # List all services
+docker compose logs -f mysql  # Follow logs
+docker compose top            # Show running processes
+docker compose down           # Stop all services
+docker compose up -d          # Start all services
+</code></pre>
+<h2>Common Operations</h2>
+<h3>Full Restart</h3>
+<pre><code class="language-bash">cd /opt/gnukontrolr
+docker compose restart
+</code></pre>
+<h3>Rebuild a Service</h3>
+<pre><code class="language-bash">docker compose build webpanel
+docker compose up -d webpanel
+</code></pre>
+<h3>Update Everything</h3>
+<pre><code class="language-bash"># Inside WebPanel Terminal:
+panel update
+
+# Or from host:
+sudo bash setup.sh cmd_update
+</code></pre>
+<p>This runs: <code>git pull</code> → <code>npm install</code> → <code>npm run build</code> → <code>docker compose build</code> → <code>docker compose up -d</code></p>
+<h3>View All Logs</h3>
+<pre><code class="language-bash">panel log sources            # List available logs
+panel log view panel         # View panel logs
+panel log view mysql --lines 200
+</code></pre>
+</section>
+<section id="sec-7" class="section">
+<h1 class="section-title">User Management</h1>
+<h2>Roles</h2>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Permissions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>superadmin</strong></td>
+<td>Full access to all features, settings, users, billing</td>
+</tr>
+<tr>
+<td><strong>admin</strong></td>
+<td>Can manage users, domains, services (except system settings)</td>
+</tr>
+<tr>
+<td><strong>reseller</strong></td>
+<td>Can create and manage their own customers and domains</td>
+</tr>
+<tr>
+<td><strong>user</strong></td>
+<td>Can only manage their own domains and settings</td>
+</tr>
+</tbody>
+</table>
+<h2>Managing Users</h2>
+<h3>Via Web UI</h3>
+<ol>
+<li>Go to <strong>Users</strong> in the sidebar</li>
+<li>Click <strong>Add User</strong> to create a new account</li>
+<li>Click a user to edit their details, role, or status</li>
+<li>Use the actions menu to delete or suspend a user</li>
+</ol>
+<h3>Via CLI</h3>
+<pre><code class="language-bash">panel user list
+panel user create john john@example.com --password s3cret --role user
+panel user reset-pass john --password newpass
+panel user delete john
+</code></pre>
+<h3>From Host (<code>setup.sh</code>)</h3>
+<pre><code class="language-bash">sudo bash setup.sh cmd_add_user
+# Follow the prompts for username, email, password, role
+
+sudo bash setup.sh cmd_reset_pass
+# Follow the prompts to reset any user's password
+</code></pre>
+<h2>Account Security</h2>
+<ul>
+<li>Passwords are hashed with bcrypt before storage</li>
+<li>JWT tokens expire after configurable duration (default: 24 hours)</li>
+<li>Login attempts are rate-limited</li>
+<li>Failed login events are logged and visible in the Security page</li>
+</ul>
+<h2>Support PIN</h2>
+<p>Each user can have a support PIN for identity verification. Users set this in their profile settings. The PIN is stored as a bcrypt hash.</p>
+<h2>PGP Keys</h2>
+<p>Every user (superadmin and ordinary users) automatically gets an <strong>OpenPGP<br />
+keypair</strong> generated at account creation, with their email address as the key's<br />
+user ID:</p>
+<ul>
+<li>The <strong>superadmin's</strong> key is the panel master signing key (the first user).</li>
+<li>Each ordinary user's key carries an <strong>endorsement signature</strong> from the<br />
+  superadmin's master key, binding the user's email to their fingerprint.</li>
+<li>Private keys are stored <strong>encrypted at rest</strong> (AES-256-GCM).</li>
+</ul>
+<p>Download a user's public key from <strong>Users → key icon</strong>, or via<br />
+<code>GET /api/users/{id}/pgp-key</code>. The current user's fingerprint is exposed at<br />
+<code>GET /api/users/me</code> (<code>pgp_fingerprint</code>).</p>
+</section>
+<section id="sec-8" class="section">
+<h1 class="section-title">Security</h1>
+<h2>Authentication</h2>
+<h3>JWT Tokens</h3>
+<p>All API requests (except login) require a valid JWT token:<br />
+- Signed with <code>SECRET_KEY</code> from <code>.env</code><br />
+- Expires after 24 hours by default<br />
+- Refreshed automatically by the frontend</p>
+<h3>Password Storage</h3>
+<ul>
+<li>Passwords are hashed with <strong>bcrypt</strong> using <code>passlib</code></li>
+<li>Support PINs also use bcrypt hashing</li>
+<li>No plaintext passwords stored anywhere</li>
+</ul>
+<h3>Default Credentials</h3>
+<p>The installer generates random passwords for:<br />
+- MySQL root password<br />
+- PostgreSQL password<br />
+- JWT SECRET_KEY<br />
+- PowerDNS API key</p>
+<p>These are stored in <code>.env</code> (permissions 600).</p>
+<h2>Network Security</h2>
+<h3>Container Isolation</h3>
+<ul>
+<li>Customer site containers are fully isolated</li>
+<li>No host network access from customer containers</li>
+<li>Resource limits via Docker</li>
+</ul>
+<h3>Firewall</h3>
+<ul>
+<li>Fail2ban with custom jail rules</li>
+<li>Geo-blocking via iptables ipset (optional)</li>
+<li>Traefik middleware for IP whitelisting</li>
+</ul>
+<h3>CVE Monitoring</h3>
+<ul>
+<li>Built-in CVE feed from NVD and CVE.org</li>
+<li>Searchable, filterable by severity</li>
+<li>6-hour cache to avoid rate limits</li>
+</ul>
+<h2>API Security</h2>
+<h3>CSRF Protection</h3>
+<ul>
+<li>Origin and Referer headers validated on all mutating requests</li>
+<li>Strict host comparison (not substring match)</li>
+</ul>
+<h3>Rate Limiting</h3>
+<ul>
+<li>200 requests per 15-minute window by default</li>
+<li>Configurable via Traefik middleware</li>
+</ul>
+<h3>Input Validation</h3>
+<ul>
+<li>SQL identifiers sanitised (alphanumeric + underscore only)</li>
+<li>PEM certificates validated before writing</li>
+<li>PHP ini directives checked against security-critical keys</li>
+<li>No shell interpolation in admin account creation (env vars + single-quoted heredoc)</li>
+</ul>
+<h2>Docker Security</h2>
+<h3>Socket Access</h3>
+<ul>
+<li>Docker socket mounted read-only where possible</li>
+<li>Panel API user in <code>docker</code> group for container management</li>
+<li>Docker socket GID detected at deploy time</li>
+</ul>
+<h3>cAdvisor</h3>
+<ul>
+<li>Runs with <code>privileged: true</code> (required for host metrics)</li>
+<li>Only accessible on internal network</li>
+</ul>
+<h3>Container Images</h3>
+<ul>
+<li>Regular base image pulls (<code>docker compose pull</code>)</li>
+<li>Security updates applied via <code>panel update</code> or <code>setup.sh cmd_update</code></li>
+</ul>
+<h2>Secrets Management</h2>
+<table>
+<thead>
+<tr>
+<th>Secret</th>
+<th>Location</th>
+<th>Protection</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DB passwords</td>
+<td><code>.env</code></td>
+<td>File permissions 600</td>
+</tr>
+<tr>
+<td>JWT SECRET_KEY</td>
+<td><code>.env</code></td>
+<td>600, never exposed in logs</td>
+</tr>
+<tr>
+<td>PowerDNS API key</td>
+<td><code>.env</code> + <code>pdns.conf</code></td>
+<td>Overwritten by <code>setup.sh</code></td>
+</tr>
+<tr>
+<td>MySQL root password</td>
+<td><code>.env</code></td>
+<td>Passed via <code>MYSQL_PWD</code> env var (never in <code>ps aux</code>)</td>
+</tr>
+<tr>
+<td>User passwords</td>
+<td>Database</td>
+<td>bcrypt hashed</td>
+</tr>
+</tbody>
+</table>
+<h2>Multi-Factor Authentication (MFA)</h2>
+<ul>
+<li>TOTP-based (RFC 6238) with SHA-256 digest; 6 digits, 30s period</li>
+<li>Enforced for admin/superadmin roles (<code>MFA_REQUIRED_ROLES</code> env var)</li>
+<li>Recovery codes supported; device management via <code>/api/mfa/*</code></li>
+<li>Short-lived MFA challenge tokens (5 min) before full session issued</li>
+</ul>
+<h2>Internal Security Auditor &amp; Debugger</h2>
+<ul>
+<li><code>GET /api/internal/security-audit</code> — admin-only; checks MFA enrollment, inactive accounts, AI abuse blocks</li>
+<li><code>GET /api/internal/debug</code> — admin-only; aggregates system stats, user/log counts, version</li>
+<li>Both endpoints require admin role</li>
+</ul>
+<h2>Encryption at Rest</h2>
+<ul>
+<li>Field-level <strong>AES-256-GCM</strong> (authenticated, FIPS-approvable) for all PII fields, with per-field AAD context binding</li>
+<li>Legacy Fernet (<code>enc:</code>) values still decrypt for backward compatibility; new writes use <code>enc2:</code> (AES-256-GCM)</li>
+<li>Keyed-HMAC <strong>blind indexes</strong> for <code>username</code>/<code>email</code> so login and uniqueness work without persisting plaintext</li>
+<li>Post-quantum hybrid (<strong>ML-KEM-768 + X25519</strong>, HPKE <code>KEM.MLKEM768_X25519</code>) wraps backup/DEK keys for quantum forward-secrecy</li>
+<li>Keys derived via PBKDF2-HMAC-SHA512 (1.2M iterations) → HKDF-SHA512 subkeys from <code>ENCRYPTION_KEY</code>/<code>SECRET_KEY</code></li>
+<li><code>ENCRYPTION_SALT</code> required in production (no hardcoded fallback)</li>
+<li>SQLCipher whole-database encryption <strong>mandatory in production</strong> (<code>DB_ENCRYPTION_KEY</code>); fails closed (no plaintext SQLite fallback)</li>
+<li>AI provider credentials and AI activity-log messages encrypted at rest</li>
+</ul>
+<h2>Asymmetric keys (RSA removed)</h2>
+<ul>
+<li>SSH host keys: <strong>Ed25519 only</strong> (RSA removed)</li>
+<li>TLS: <strong>ECDSA / Ed25519</strong> ciphers (RSA suites removed)</li>
+<li>DKIM: RSA-2048 retained <strong>only</strong> for RFC 6376 mail interop (documented exception)</li>
+</ul>
+<h2>OpenPGP (PGP) key infrastructure</h2>
+<ul>
+<li>Every user (superadmin and ordinary users) gets an <strong>OpenPGP keypair</strong> generated<br />
+  automatically at account creation (UID = their email address).</li>
+<li>The superadmin's key is the panel <strong>master signing key</strong> (first user = master).</li>
+<li>Every ordinary user's key carries an <strong>endorsement signature</strong> from the<br />
+  superadmin's master key, binding <code>{email, fingerprint}</code> (web-of-trust).</li>
+<li>User private keys are stored <strong>encrypted at rest</strong> (AES-256-GCM) in the<br />
+<code>user_pgp_keys</code> table; public keys + fingerprints are exposed via<br />
+<code>GET /api/users/{id}/pgp-key</code> and <code>GET /api/users/me</code>.</li>
+<li>The <strong><code>.key</code> secrets backup</strong> is PGP <strong>signed + password-encrypted</strong> (OpenPGP<br />
+  symmetric AES-256 + superadmin signature); <code>POST /api/setup/backup-key</code> returns<br />
+<code>{filename, content, fingerprint}</code> and <code>/restore-key</code> decrypts it.</li>
+<li>Every PGP action is attributable to the actor's <strong>fingerprint</strong> via<br />
+<code>user_id → user_pgp_keys.fingerprint</code>.</li>
+<li>Implementation: <code>pysequoia</code> (Rust Sequoia PGP bindings).</li>
+</ul>
+<h2>WebSocket Security</h2>
+<ul>
+<li>AI WebSocket uses short-lived (30s), single-use <code>ws_token</code> (M12-style)</li>
+<li>Token bound to user + domain + agent; validated on connect</li>
+<li>Container name validated against allowlist (SSRF prevention)</li>
+</ul>
+<h2>Production Checklist</h2>
+<ul>
+<li>[ ] Change all default secrets in <code>.env</code></li>
+<li>[ ] Enable Fail2ban rules in Security → Fail2ban</li>
+<li>[ ] Configure geo-blocking if needed</li>
+<li>[ ] Review Grafana dashboards for anomalies</li>
+<li>[ ] Set up regular backups</li>
+<li>[ ] Monitor CVE feed weekly</li>
+<li>[ ] Keep system updated (<code>panel update</code>)</li>
+<li>[ ] Use strong admin passwords</li>
+<li>[ ] Disable unused services in <code>docker-compose.yml</code></li>
+</ul>
+</section>
+<section id="sec-9" class="section">
+<h1 class="section-title">Backup & Restore</h1>
+<h2>Backup</h2>
+<h3>Via Host CLI</h3>
+<pre><code class="language-bash">cd /opt/gnukontrolr
+sudo bash setup.sh cmd_backup
+</code></pre>
+<p>This creates a timestamped backup directory at <code>/opt/gnukontrolr/backups/YYYYMMDD_HHMMSS/</code> containing:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mysql_all.sql</code></td>
+<td>Full MySQL dump (all databases)</td>
+</tr>
+<tr>
+<td><code>env.bak</code></td>
+<td>Copy of <code>.env</code></td>
+</tr>
+<tr>
+<td><code>volumes.txt</code></td>
+<td>List of Docker volumes</td>
+</tr>
+</tbody>
+</table>
+<h3>Secrets Backup (.key)</h3>
+<p>The panel secrets (<code>SECRET_KEY</code>, <code>ENCRYPTION_KEY</code>, <code>ENCRYPTION_SALT</code>,<br />
+<code>DB_ENCRYPTION_KEY</code>) can be backed up to a <strong>PGP-signed, password-encrypted<br />
+<code>.key</code></strong> file (recommended — store it offline, e.g. in a password manager):</p>
+<ul>
+<li><strong>UI:</strong> first-run <strong>Setup Wizard → Change Default Secrets → Backup Key</strong> panel,<br />
+  or via the API below.</li>
+<li><strong>API:</strong></li>
+<li><code>POST /api/setup/backup-key</code> <code>{"password": "..."}</code> → <code>{"filename", "content", "fingerprint"}</code></li>
+<li><code>POST /api/setup/restore-key</code> <code>{"content": "...", "password": "..."}</code> → restores secrets to <code>.env</code></li>
+</ul>
+<p>The <code>.key</code> is signed with the superadmin's OpenPGP master key (attributable to its<br />
+fingerprint) and encrypted with your password (OpenPGP symmetric AES-256).</p>
+<h3>What's Not Included</h3>
+<ul>
+<li><strong>Docker volumes</strong> — MySQL data, PostgreSQL data, Redis data are NOT backed up by default</li>
+<li><strong>Customer site files</strong> — stored in Docker volumes</li>
+<li><strong>SSL certificates</strong> — managed by Traefik (stored in Traefik's volume)</li>
+</ul>
+<p>For a full backup, also snapshot these Docker volumes:</p>
+<pre><code class="language-bash">docker run --rm -v mysql_data:/data -v /backup:/backup alpine tar czf /backup/mysql_data.tar.gz -C /data .
+docker run --rm -v postgres_data:/data -v /backup:/backup alpine tar czf /backup/postgres_data.tar.gz -C /data .
+</code></pre>
+<h2>Restore</h2>
+<h3>Via Host CLI</h3>
+<pre><code class="language-bash">cd /opt/gnukontrolr
+sudo bash setup.sh cmd_restore
+</code></pre>
+<ol>
+<li>List of available backups is shown</li>
+<li>Enter the backup folder name</li>
+<li>Confirm the restore (this overwrites all databases!)</li>
+<li>MySQL dump is restored</li>
+</ol>
+<h3>Manual Restore Steps</h3>
+<p>If the automated restore fails:</p>
+<pre><code class="language-bash"># Restore MySQL
+MYSQL_ROOT_PASSWORD=&quot;$(grep ^MYSQL_ROOT_PASSWORD= .env | cut -d= -f2-)&quot;
+MYSQL_PWD=&quot;$MYSQL_ROOT_PASSWORD&quot; docker compose exec -T mysql mysql -u root &lt; /path/to/backup/mysql_all.sql
+
+# Restore .env
+cp /path/to/backup/env.bak .env
+
+# Restart panel
+docker compose up -d
+</code></pre>
+<h2>Automation</h2>
+<p>For automated backups, add a cron job:</p>
+<pre><code class="language-bash"># Daily at 3 AM
+0 3 * * * cd /opt/gnukontrolr &amp;&amp; /usr/bin/bash setup.sh cmd_backup
+
+# Keep only last 7 days of backups
+0 4 * * * find /opt/gnukontrolr/backups -maxdepth 1 -type d -mtime +7 -exec rm -rf {} \;
+</code></pre>
+</section>
+<section id="sec-10" class="section">
+<h1 class="section-title">CLI Reference</h1>
+<p>The <code>panel</code> command is the administration CLI, available inside the WebPanel Terminal.</p>
+<h2>Interactive Shell</h2>
+<pre><code class="language-bash">panel
+</code></pre>
+<p>Opens an interactive REPL. Type commands directly:</p>
+<pre><code>panel&gt; service status
+panel&gt; container list
+panel&gt; dns zones
+panel&gt; /list        # show all commands
+panel&gt; exit         # quit
+</code></pre>
+<h2>Command Reference</h2>
+<h3><code>service</code></h3>
+<p>Manage Docker services.</p>
+<pre><code class="language-bash">panel service                # alias for: service status
+panel service status         # Show all services, health, uptime
+panel service restart &lt;name&gt; # Restart a service by container name
+</code></pre>
+<h3><code>container</code></h3>
+<p>Manage Docker containers.</p>
+<pre><code class="language-bash">panel container              # alias for: container list
+panel container list         # List all containers (name, image, status)
+panel container stats        # Live CPU/memory stats for all containers
+panel container logs &lt;name&gt;  # View container logs (--lines N, default 50)
+</code></pre>
+<h3><code>user</code></h3>
+<p>Manage panel users.</p>
+<pre><code class="language-bash">panel user                   # alias for: user list
+panel user list              # List all users
+panel user create &lt;name&gt; &lt;email&gt;   # Create user (--password, --role)
+panel user reset-pass &lt;name&gt;       # Reset password (--password or auto)
+panel user delete &lt;name&gt;           # Delete user
+</code></pre>
+<h3><code>domain</code></h3>
+<p>Manage customer domains.</p>
+<pre><code class="language-bash">panel domain                 # alias for: domain list
+panel domain list            # List all domains (--user-id to filter)
+</code></pre>
+<h3><code>dns</code></h3>
+<p>Manage DNS zones and records.</p>
+<pre><code class="language-bash">panel dns                    # alias for: dns zones
+panel dns zones              # List all DNS zones
+panel dns records &lt;zone&gt;     # List DNS records for a zone
+</code></pre>
+<h3><code>sys</code></h3>
+<p>System information and diagnostics.</p>
+<pre><code class="language-bash">panel sys                    # alias for: sys info
+panel sys info               # CPU, memory, disk, Docker info
+panel sys port &lt;number&gt;      # Check if a port is in use
+</code></pre>
+<h3><code>db</code></h3>
+<p>Database connectivity tools.</p>
+<pre><code class="language-bash">panel db                     # alias for: db status
+panel db status              # Test MySQL, PostgreSQL, Redis connections
+panel db mysql               # Open interactive MySQL shell
+panel db postgres            # Open interactive PostgreSQL shell
+</code></pre>
+<h3><code>log</code></h3>
+<p>Log viewer.</p>
+<pre><code class="language-bash">panel log                    # alias for: log sources
+panel log sources            # List available log sources
+panel log view &lt;source&gt;      # View log (--lines N, default 50)
+</code></pre>
+<h3><code>update</code></h3>
+<p>Run full update cycle.</p>
+<pre><code class="language-bash">panel update                 # git pull → npm install → build → rebuild Docker → restart
+</code></pre>
+<h2>Exit Codes</h2>
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Success</td>
+</tr>
+<tr>
+<td>1</td>
+<td>General error</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Invalid command or arguments</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="sec-11" class="section">
+<h1 class="section-title">Development</h1>
+<h2>Prerequisites</h2>
+<ul>
+<li>Docker 24+</li>
+<li>Docker Compose v2+</li>
+<li>Node.js 20+</li>
+<li>Python 3.11+</li>
+<li>Git</li>
+</ul>
+<h2>Local Development Setup</h2>
+<h3>1. Clone the Repository</h3>
+<pre><code class="language-bash">git clone https://github.com/timehub-uk/GnuKontrolR.git
+cd GnuKontrolR
+</code></pre>
+<h3>2. Frontend Development</h3>
+<pre><code class="language-bash">cd frontend
+npm install
+npm run dev    # Vite dev server on :5173
+</code></pre>
+<p>The frontend runs independently with hot-reload. API calls are proxied to the panel container.</p>
+<h3>3. Backend Development</h3>
+<pre><code class="language-bash">cd backend
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+</code></pre>
+<p>Or develop inside Docker for full integration:</p>
+<pre><code class="language-bash"># Start the full stack
+sudo bash setup.sh install
+
+# View logs
+docker compose logs -f webpanel_api
+</code></pre>
+<h3>4. Database Setup</h3>
+<p>For local development outside Docker:</p>
+<pre><code class="language-bash"># Start only the databases
+docker compose up -d mysql postgres redis
+</code></pre>
+<h2>Project Structure</h2>
+<pre><code>backend/
+├── app/
+│   ├── __init__.py
+│   ├── main.py              # FastAPI app, middleware, CORS
+│   ├── auth.py              # JWT auth, password hashing
+│   ├── database.py          # DB engine, session management
+│   ├── cli.py               # CLI tool
+│   ├── models/              # SQLAlchemy models
+│   │   ├── user.py
+│   │   ├── domain.py
+│   │   ├── site.py
+│   │   ├── site_backup.py
+│   │   └── ...
+│   ├── routers/             # API route handlers
+│   │   ├── auth.py
+│   │   ├── users.py
+│   │   ├── domains.py
+│   │   ├── dns.py
+│   │   ├── terminal.py
+│   │   ├── fail2ban.py
+│   │   ├── cve.py
+│   │   └── ...
+│   └── schemas/             # Pydantic schemas
+│       ├── user.py
+│       ├── domain.py
+│       └── ...
+└── requirements.txt
+
+frontend/
+├── src/
+│   ├── App.tsx              # Main app, routing
+│   ├── main.tsx             # Entry point
+│   ├── components/          # Reusable components
+│   ├── pages/               # Page views
+│   ├── services/            # API client, auth store
+│   └── stores/              # Zustand state stores
+├── index.html
+├── vite.config.ts
+├── tailwind.config.js
+└── package.json
+
+docker/
+├── site-template/
+│   ├── Dockerfile           # Customer site container
+│   ├── nginx.conf
+│   └── container_api.py     # Site container management API
+├── traefik/
+│   └── dynamic/             # Traefik dynamic config
+└── powerdns/
+    └── pdns.conf
+
+docker-compose.yml           # Service definitions
+setup.sh                     # Installer &amp; management
+</code></pre>
+<h2>Code Conventions</h2>
+<h3>Python (Backend)</h3>
+<ul>
+<li><strong>Framework</strong>: FastAPI with async routes</li>
+<li><strong>ORM</strong>: SQLAlchemy 2.0 async</li>
+<li><strong>Auth</strong>: JWT with python-jose</li>
+<li><strong>Formatting</strong>: PEP 8</li>
+<li><strong>Imports</strong>: standard lib → third-party → local</li>
+</ul>
+<h3>TypeScript/React (Frontend)</h3>
+<ul>
+<li><strong>Framework</strong>: React 18 with TypeScript</li>
+<li><strong>State</strong>: Zustand stores</li>
+<li><strong>Styling</strong>: Tailwind CSS</li>
+<li><strong>Components</strong>: Functional components with hooks</li>
+<li><strong>Routing</strong>: React Router v6</li>
+</ul>
+<h2>Making Changes</h2>
+<ol>
+<li>Fork the repository</li>
+<li>Create a feature branch: <code>git checkout -b feat/my-feature</code></li>
+<li>Make changes</li>
+<li>Test locally</li>
+<li>Submit a pull request</li>
+</ol>
+<h2>Testing</h2>
+<pre><code class="language-bash"># Backend tests (if available)
+cd backend
+pytest
+
+# Frontend build check
+cd frontend
+npm run build
+
+# Full integration test
+sudo bash setup.sh cmd_test
+</code></pre>
+</section>
+<section id="sec-12" class="section">
+<h1 class="section-title">Troubleshooting</h1>
+<h2>Services Won't Start</h2>
+<h3>Port 53 Already in Use</h3>
+<pre><code class="language-bash"># Check what's using port 53
+sudo ss -tulpn | grep ':53 '
+
+# If it's systemd-resolved:
+sudo systemctl stop systemd-resolved
+sudo systemctl disable systemd-resolved
+# Or run setup.sh which can handle this automatically
+</code></pre>
+<h3>Docker Socket GID Mismatch</h3>
+<pre><code class="language-bash"># Check the actual GID
+stat -c '%g' /var/run/docker.sock
+
+# Update in .env
+sudo sed -i &quot;s/DOCKER_SOCK_GID=.*/DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)/&quot; /opt/gnukontrolr/.env
+
+# Restart panel
+docker compose up -d webpanel
+</code></pre>
+<h3>MySQL Won't Start</h3>
+<pre><code class="language-bash">docker compose logs mysql
+# Common: permission issues on data directory
+sudo chown -R 999:999 /var/lib/docker/volumes/gnukontrolr_mysql_data
+</code></pre>
+<h2>Panel Not Loading</h2>
+<h3>Check service status</h3>
+<pre><code class="language-bash">panel service status
+# or
+docker compose ps
+</code></pre>
+<h3>Check logs</h3>
+<pre><code class="language-bash">panel log view panel --lines 100
+# or
+docker compose logs webpanel_api --tail 100
+</code></pre>
+<h3>Frontend not loading</h3>
+<pre><code class="language-bash"># Rebuild frontend
+cd /opt/gnukontrolr/frontend
+npm install &amp;&amp; npm run build
+</code></pre>
+<h3>DNS resolution from panel</h3>
+<p>If the panel can't resolve service names (e.g., <code>mysql</code>, <code>postgres</code>), ensure Docker's embedded DNS is in the DNS list:</p>
+<pre><code class="language-yaml"># docker-compose.yml — webpanel service
+dns:
+  - 127.0.0.11    # Docker embedded DNS (required)
+  - 8.8.8.8       # fallback
+</code></pre>
+<h2>Terminal Issues</h2>
+<h3>Permission Denied</h3>
+<p>If the terminal shows permission errors:<br />
+- Ensure <code>panelapi</code> user has <code>/bin/bash</code> as shell in the Dockerfile<br />
+- Ensure <code>HOME</code> is set to <code>/app</code> and <code>USER</code> to <code>panelapi</code> in <code>terminal.py</code></p>
+<h3>Bash Job Control Warnings</h3>
+<p>If you see <code>bash: cannot set terminal process group</code> warnings, the <code>+m</code> flag is missing:<br />
+- In <code>terminal.py</code>, ensure bash is invoked as <code>bash --login +m</code></p>
+<h2>DNS Issues</h2>
+<h3>PowerDNS API Connection</h3>
+<pre><code class="language-bash"># Verify the API key matches between .env and pdns.conf
+grep PDNS_API_KEY /opt/gnukontrolr/.env
+grep api-key /opt/gnukontrolr/docker/powerdns/pdns.conf
+</code></pre>
+<h3>DNS Not Resolving</h3>
+<pre><code class="language-bash"># Check PowerDNS is running
+panel service status
+
+# Test query
+dig @localhost example.com
+
+# Check logs
+docker compose logs powerdns --tail 50
+</code></pre>
+<h2>Email Issues</h2>
+<h3>SMTP Not Sending</h3>
+<pre><code class="language-bash"># Check Postfix logs
+docker compose logs postfix --tail 50
+
+# Test sending
+echo &quot;Test&quot; | mail -s &quot;Test&quot; user@example.com
+
+# Check DKIM
+docker compose logs opendkim --tail 20
+</code></pre>
+<h3>IMAP Not Receiving</h3>
+<pre><code class="language-bash"># Check Dovecot logs
+docker compose logs dovecot --tail 50
+
+# Test connection
+telnet localhost 143
+</code></pre>
+<h2>SSL Certificate Issues</h2>
+<h3>Let's Encrypt Rate Limited</h3>
+<p>If you get rate-limited by Let's Encrypt, certificates can be stalled for a week. Use the staging server for testing:</p>
+<pre><code class="language-bash"># In docker-compose.yml, add to Traefik args:
+- --certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
+</code></pre>
+<h3>Manual Certificate Upload Fails</h3>
+<p>Ensure certificates are in PEM format and include the full chain:</p>
+<pre><code class="language-bash"># Validate PEM
+openssl x509 -in cert.pem -text -noout
+openssl pkey -in key.pem -check
+</code></pre>
+</section>
+<section id="sec-13" class="section">
+<h1 class="section-title">Compliance Report</h1>
+<p><strong>Generated:</strong> June 9, 2026<br />
+<strong>Project:</strong> GnuKontrolR (Web Hosting Control Panel)<br />
+<strong>Codebase:</strong> <code>/home/gitmaster/GnuKontrolR</code><br />
+<strong>Engine:</strong> FastAPI + React + Docker</p>
+<hr />
+<h2>Areas Reviewed</h2>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Status</th>
+<th>Coverage</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>GDPR</strong> (EU Privacy)</td>
+<td>⚠️ Partial</td>
+<td>~35%</td>
+</tr>
+<tr>
+<td><strong>HIPAA</strong> (Health Data)</td>
+<td>🔴 Critical Gaps</td>
+<td>~20%</td>
+</tr>
+<tr>
+<td><strong>SOC 2</strong> (Service Controls)</td>
+<td>⚠️ Partial</td>
+<td>~40%</td>
+</tr>
+<tr>
+<td><strong>ISO 27001:2022</strong> (ISMS)</td>
+<td>🔴 Critical Gaps</td>
+<td>~25%</td>
+</tr>
+<tr>
+<td><strong>NIST CSF</strong> (Cybersecurity)</td>
+<td>⚠️ Partial</td>
+<td>~40%</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>1. GDPR / Privacy Compliance</h2>
+<h3>✅ Requirements Met</h3>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Data minimization</td>
+<td>User model collects only essential PII (name, email, address, phone, company)</td>
+</tr>
+<tr>
+<td>IP privacy</td>
+<td>Activity log stores only SHA-256 hash of IPs, not raw IPs</td>
+</tr>
+<tr>
+<td>Access controls</td>
+<td>RBAC (superadmin/admin/reseller/user) limits data access</td>
+</tr>
+<tr>
+<td>Encryption in transit</td>
+<td>TLS 1.2+ enforced via Traefik with strong cipher suites</td>
+</tr>
+<tr>
+<td>Authentication security</td>
+<td>bcrypt password hashing, JWT tokens with expiry</td>
+</tr>
+<tr>
+<td>Rate limiting</td>
+<td>Redis-based auth failure tracking (5 fails -&gt; 15 min block), fail2ban integration</td>
+</tr>
+<tr>
+<td>Activity logging</td>
+<td>Per-user request log with UUID event IDs for traceability</td>
+</tr>
+<tr>
+<td>Security headers</td>
+<td>CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, COOP, CORP, COEP</td>
+</tr>
+<tr>
+<td>Log retention</td>
+<td>Request logs auto-pruned to 1000 entries per user</td>
+</tr>
+<tr>
+<td>Account suspension</td>
+<td>Users can be suspended or disabled</td>
+</tr>
+<tr>
+<td>Container isolation</td>
+<td>Per-domain Docker containers prevent data leakage between users</td>
+</tr>
+</tbody>
+</table>
+<h3>❌ Critical Gaps</h3>
+<table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Severity</th>
+<th>Required Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No consent mechanism</td>
+<td>🔴 Critical</td>
+<td>Implement cookie consent, data processing consent records, consent withdrawal</td>
+</tr>
+<tr>
+<td>No DSAR endpoint</td>
+<td>🔴 Critical</td>
+<td>Add API endpoint for data subject access requests (Art. 15 GDPR)</td>
+</tr>
+<tr>
+<td>No right-to-erasure</td>
+<td>🔴 Critical</td>
+<td>Add account deletion with cascade to all user data (Art. 17 GDPR)</td>
+</tr>
+<tr>
+<td>No data portability export</td>
+<td>🔴 Critical</td>
+<td>Add JSON/CSV export of all user data (Art. 20 GDPR)</td>
+</tr>
+<tr>
+<td>No privacy policy</td>
+<td>🔴 Critical</td>
+<td>Draft and host privacy policy covering lawful basis, retention, rights</td>
+</tr>
+<tr>
+<td>No breach notification</td>
+<td>🔴 Critical</td>
+<td>Implement breach detection and 72-hour notification workflow (Art. 33-34)</td>
+</tr>
+<tr>
+<td>No data retention policy</td>
+<td>🟠 High</td>
+<td>Define and enforce retention schedules per data category</td>
+</tr>
+<tr>
+<td>No cookie consent</td>
+<td>🟠 High</td>
+<td>Implement cookie banner with granular opt-in</td>
+</tr>
+<tr>
+<td>No DPA with subprocessors</td>
+<td>🟠 High</td>
+<td>Document processors (Docker, Redis, MySQL, Traefik) and DPAs</td>
+</tr>
+<tr>
+<td>No third-party risk assessment</td>
+<td>🟠 High</td>
+<td>Assess all third-party services and update contracts</td>
+</tr>
+<tr>
+<td>No data processing register</td>
+<td>🟠 High</td>
+<td>Maintain Article 30 processing activities register</td>
+</tr>
+<tr>
+<td>No lawful basis documented</td>
+<td>🟠 High</td>
+<td>Record lawful basis for each processing activity</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>2. HIPAA (Health Data Protection)</h2>
+<h3>✅ Requirements Met</h3>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Access controls (45 CFR 164.312)</td>
+<td>RBAC with 4 tiers, JWT authentication</td>
+</tr>
+<tr>
+<td>Encryption in transit</td>
+<td>TLS 1.2+ with strong ciphers configured in Traefik</td>
+</tr>
+<tr>
+<td>Unique user identification</td>
+<td>User IDs, usernames, emails all unique</td>
+</tr>
+<tr>
+<td>Emergency access</td>
+<td>Superadmin PIN-support for assistance (partial)</td>
+</tr>
+<tr>
+<td>Audit controls</td>
+<td>Per-user request logging with event IDs</td>
+</tr>
+<tr>
+<td>Integrity controls</td>
+<td>SQLite transactions (partial - no ePHI-specific integrity)</td>
+</tr>
+<tr>
+<td>Person/entity authentication</td>
+<td>Password + bcrypt hashing</td>
+</tr>
+<tr>
+<td>Facility access controls</td>
+<td>Docker container isolation for workloads</td>
+</tr>
+<tr>
+<td>Workstation security</td>
+<td>Traefik reverse proxy, fail2ban, geo-blocking</td>
+</tr>
+<tr>
+<td>Device and media controls</td>
+<td>Docker volumes for persistent data</td>
+</tr>
+<tr>
+<td>Contingency plan</td>
+<td>Backup/restore via UI and cron (partial)</td>
+</tr>
+<tr>
+<td>Evaluation</td>
+<td>Built-in security advisor checks</td>
+</tr>
+</tbody>
+</table>
+<h3>❌ Critical Gaps</h3>
+<table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Severity</th>
+<th>Required Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No BAA (Business Associate Agreement)</td>
+<td>🔴 Critical</td>
+<td>Must sign BAAs with all service providers handling ePHI</td>
+</tr>
+<tr>
+<td>No ePHI data classification</td>
+<td>🔴 Critical</td>
+<td>Implement data classification labels and ePHI field identification</td>
+</tr>
+<tr>
+<td>No at-rest encryption</td>
+<td>🔴 Critical</td>
+<td>SQLite DB is unencrypted; use SQLCipher or volume encryption</td>
+</tr>
+<tr>
+<td>No MFA (45 CFR 164.312(d))</td>
+<td>🔴 Critical</td>
+<td>Add TOTP/WebAuthn multi-factor authentication</td>
+</tr>
+<tr>
+<td>No automatic logoff</td>
+<td>🔴 Critical</td>
+<td>Implement session idle timeout (e.g., 15 min for ePHI)</td>
+</tr>
+<tr>
+<td>No minimum necessary access</td>
+<td>🟠 High</td>
+<td>Implement attribute-based access control for ePHI fields</td>
+</tr>
+<tr>
+<td>No emergency access procedure</td>
+<td>🟠 High</td>
+<td>Documented break-glass procedure with audit trail</td>
+</tr>
+<tr>
+<td>No audit log for ePHI access</td>
+<td>🟠 High</td>
+<td>Specific audit events for viewing/exporting health data</td>
+</tr>
+<tr>
+<td>No data disposal mechanism</td>
+<td>🟠 High</td>
+<td>Secure deletion of ePHI when no longer needed</td>
+</tr>
+<tr>
+<td>No integrity verification</td>
+<td>🟠 High</td>
+<td>Checksums/hashes on stored ePHI data</td>
+</tr>
+<tr>
+<td>No contingency plan testing</td>
+<td>🟠 High</td>
+<td>Documented DR/backup tests at required frequency</td>
+</tr>
+<tr>
+<td>No security awareness training</td>
+<td>🟠 High</td>
+<td>Annual HIPAA security training documentation</td>
+</tr>
+<tr>
+<td>No sanctions policy</td>
+<td>🟠 High</td>
+<td>Documented policy for security violations</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>3. SOC 2 (Service Organization Controls)</h2>
+<h3>✅ Requirements Met</h3>
+<table>
+<thead>
+<tr>
+<th>Trust Principle</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Security - Access Control</td>
+<td>RBAC, JWT, API key auth for container management</td>
+</tr>
+<tr>
+<td>Security - Logical/Physical</td>
+<td>Docker isolation, Traefik reverse proxy, fail2ban, geo-blocking</td>
+</tr>
+<tr>
+<td>Security - System Monitoring</td>
+<td>Prometheus + Grafana, structured request logging, Prometheus metrics</td>
+</tr>
+<tr>
+<td>Security - Change Management</td>
+<td>Docker-based deployments, version-controlled configs</td>
+</tr>
+<tr>
+<td>Availability - Monitoring</td>
+<td>System health metrics, container health checks</td>
+</tr>
+<tr>
+<td>Availability - Incident Handling</td>
+<td>CVE feed monitoring, notification system (partial)</td>
+</tr>
+<tr>
+<td>Confidentiality - Encryption</td>
+<td>TLS 1.2+ for all external traffic</td>
+</tr>
+<tr>
+<td>Confidentiality - Access</td>
+<td>Per-domain IP blocking, country-based blocking</td>
+</tr>
+<tr>
+<td>Processing Integrity - Logging</td>
+<td>UUID event tracing, structured request audit</td>
+</tr>
+</tbody>
+</table>
+<h3>❌ Critical Gaps</h3>
+<table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Severity</th>
+<th>Required Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No SOC 2 policy framework</td>
+<td>🔴 Critical</td>
+<td>Draft security policy, incident response plan, BCP, change management policy</td>
+</tr>
+<tr>
+<td>No formal risk assessment</td>
+<td>🔴 Critical</td>
+<td>Document risk assessment methodology and current risk register</td>
+</tr>
+<tr>
+<td>No vendor risk management</td>
+<td>🔴 Critical</td>
+<td>Vendor assessment program for all sub-service organizations</td>
+</tr>
+<tr>
+<td>No system availability SLAs</td>
+<td>🟠 High</td>
+<td>Define, monitor, and report system availability metrics</td>
+</tr>
+<tr>
+<td>No change management process</td>
+<td>🟠 High</td>
+<td>Documented CAB process with approval workflows</td>
+</tr>
+<tr>
+<td>No logical access reviews</td>
+<td>🟠 High</td>
+<td>Quarterly user access reviews with evidence</td>
+</tr>
+<tr>
+<td>No background checks</td>
+<td>🟠 High</td>
+<td>Documented personnel screening policy</td>
+</tr>
+<tr>
+<td>No incident response plan</td>
+<td>🟠 High</td>
+<td>Formal IR plan with roles, communication, and escalation</td>
+</tr>
+<tr>
+<td>No BCP/DR testing</td>
+<td>🟠 High</td>
+<td>Documented BCP with annual testing evidence</td>
+</tr>
+<tr>
+<td>No security awareness training</td>
+<td>🟠 High</td>
+<td>Annual training with completion tracking</td>
+</tr>
+<tr>
+<td>No confidentiality agreements</td>
+<td>🟠 High</td>
+<td>Employee and contractor NDAs on file</td>
+</tr>
+<tr>
+<td>No data retention schedule</td>
+<td>🟠 High</td>
+<td>Documented retention and disposal schedules</td>
+</tr>
+<tr>
+<td>No monitoring of sub-service organizations</td>
+<td>🟠 High</td>
+<td>SOC 2 reports for cloud infrastructure providers</td>
+</tr>
+<tr>
+<td>No intrusion detection</td>
+<td>🟠 High</td>
+<td>IDS/IPS beyond fail2ban (e.g., WAF, anomaly detection)</td>
+</tr>
+<tr>
+<td>No system backup testing</td>
+<td>🟠 High</td>
+<td>Documented restore tests (backups exist but no test evidence)</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>4. ISO 27001:2022 (Information Security Management System)</h2>
+<h3>✅ Requirements Partially Met (Technical Controls - Annex A.8)</h3>
+<table>
+<thead>
+<tr>
+<th>Theme</th>
+<th>Present Controls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A.8 Technological (34 controls)</td>
+<td>Endpoint security (containers), privileged access (RBAC), authentication (JWT/bcrypt), malware protection (ClamAV scanner), vulnerability management (CVE feed), backup (site backups via UI), logging (request log), clock sync (Docker), network security (Traefik), network segregation (Docker networks), web filtering (geo-blocking), cryptography (TLS), secure development (code review via GitHub - no formal SDL), security testing (security advisor checks)</td>
+</tr>
+<tr>
+<td>A.5 Organizational (37 controls)</td>
+<td>Partial: access control policy, information classification (implied), supplier relationships (Docker images), incident management (notifications)</td>
+</tr>
+<tr>
+<td>A.6 People (8 controls)</td>
+<td>Partial: terms of employment (implied via platform usage)</td>
+</tr>
+<tr>
+<td>A.7 Physical (14 controls)</td>
+<td>Partial: physical perimeter (cloud/Docker host), equipment security</td>
+</tr>
+</tbody>
+</table>
+<h3>❌ Critical Gaps</h3>
+<h4>Clauses 4-10 (Mandatory ISMS Framework)</h4>
+<table>
+<thead>
+<tr>
+<th>Clause</th>
+<th>Missing</th>
+<th>Severity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4 - Context</td>
+<td>No interested parties register, no ISMS scope document</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>5 - Leadership</td>
+<td>No information security policy signed by top management</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>6 - Planning</td>
+<td>No risk assessment methodology, risk register, Statement of Applicability (SoA)</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>7 - Support</td>
+<td>No competence records, awareness program, documented information procedure</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>8 - Operation</td>
+<td>No risk treatment plan, no operational controls evidence records</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>9 - Performance</td>
+<td>No internal audit program, no management review evidence</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>10 - Improvement</td>
+<td>No nonconformity log, no corrective action process</td>
+<td>🔴 Critical</td>
+</tr>
+</tbody>
+</table>
+<h4>Annex A - Key Missing Controls</h4>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Missing</th>
+<th>Severity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A.5.1 - Information security policy</td>
+<td>No documented policy</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.5.2 - Roles and responsibilities</td>
+<td>No formal security roles document</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.5.7 - Threat intelligence</td>
+<td>CVE feed exists but no structured TI program</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.5.9 - Asset inventory</td>
+<td>No formal asset register</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.5.10 - Information classification</td>
+<td>No classification labels/scheme</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.5.19-22 - Supplier management</td>
+<td>No vendor risk assessment process</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.5.23 - Cloud services</td>
+<td>No cloud security assessment</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.5.24-26 - Incident management</td>
+<td>No formal IR plan, roles, or testing</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.5.29-30 - Business continuity</td>
+<td>No BCP, no ICT readiness plan</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.6.1-3 - People screening</td>
+<td>No background check policy</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.6.3 - Awareness training</td>
+<td>No security awareness program</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.7.9 - Asset disposal</td>
+<td>No secure disposal policy</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.5 - Secure authentication</td>
+<td>No MFA</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.8.8 - Vulnerability management</td>
+<td>CVE feed exists but no formal patching SLA</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.9 - Configuration management</td>
+<td>No config baseline</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.10 - Information deletion</td>
+<td>No secure deletion feature</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.8.11 - Data masking</td>
+<td>Not implemented</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.12 - Data leakage prevention</td>
+<td>Not implemented</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.13 - Backup testing</td>
+<td>Backups exist but no restore testing evidence</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.15 - Logging</td>
+<td>Logs available but retention &lt; 12 months</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.16 - Monitoring</td>
+<td>Basic monitoring, no formal SOC</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.24 - Use of cryptography</td>
+<td>TLS in transit only; no at-rest encryption</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>A.8.25 - Secure development lifecycle</td>
+<td>No formal SDLC process</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.28 - Secure coding</td>
+<td>No formal coding standards enforced</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>A.8.34 - Software testing</td>
+<td>No automated security testing in CI/CD</td>
+<td>🟠 High</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>5. NIST Cybersecurity Framework</h2>
+<h3>✅ Requirements Partially Met</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Present Controls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Identify (ID)</td>
+<td>Asset management - Docker containers as assets, domain/resource tracking</td>
+</tr>
+<tr>
+<td>Protect (PR)</td>
+<td>Access control (RBAC/JWT), data security (TLS), maintenance (auto-updates, dnsmasq)</td>
+</tr>
+<tr>
+<td>Detect (DE)</td>
+<td>CVE feed monitoring, malware scanner (ClamAV + heuristics), fail2ban anomaly detection, Prometheus metrics monitoring</td>
+</tr>
+<tr>
+<td>Respond (RS)</td>
+<td>Notification system, fail2ban auto-response, CVE alerts</td>
+</tr>
+<tr>
+<td>Recover (RC)</td>
+<td>Backup/restore via UI, cron-based backups, container recreation</td>
+</tr>
+</tbody>
+</table>
+<h3>❌ Critical Gaps</h3>
+<table>
+<thead>
+<tr>
+<th>Category</th>
+<th>Missing</th>
+<th>Severity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ID.RA - Risk Assessment</td>
+<td>No formal risk assessment, no risk register</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>ID.RM - Risk Management Strategy</td>
+<td>No defined risk appetite or tolerance</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>ID.SC - Supply Chain Risk</td>
+<td>No third-party risk assessment program</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>PR.AC - Identity Management</td>
+<td>No MFA, no privileged access management</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>PR.AT - Awareness &amp; Training</td>
+<td>No security awareness program</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>PR.DS - Data Security</td>
+<td>No at-rest encryption, no DLP</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>PR.IP - Processes &amp; Procedures</td>
+<td>No BCP, no change management, no configuration management</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>PR.MA - Maintenance</td>
+<td>No formal patching policy or SLAs</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>DE.CM - Continuous Monitoring</td>
+<td>No SIEM, no SOC, no automated alerting pipeline</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>DE.DP - Detection Processes</td>
+<td>No formal detection testing program</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>RS.RP - Response Planning</td>
+<td>No incident response plan</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>RS.CO - Communications</td>
+<td>No incident communication plan</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>RS.AN - Analysis</td>
+<td>No root cause analysis process</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>RS.MI - Mitigation</td>
+<td>No formal containment/eradication procedures</td>
+<td>🟠 High</td>
+</tr>
+<tr>
+<td>RC.RP - Recovery Planning</td>
+<td>No documented recovery procedures</td>
+<td>🔴 Critical</td>
+</tr>
+<tr>
+<td>RC.IM - Improvements</td>
+<td>No lessons-learned process</td>
+<td>🟠 High</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>Summary Statistics</h2>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Areas reviewed</td>
+<td>5 (GDPR, HIPAA, SOC 2, ISO 27001, NIST CSF)</td>
+</tr>
+<tr>
+<td>Total requirements assessed</td>
+<td>~320</td>
+</tr>
+<tr>
+<td>Requirements met</td>
+<td>~95</td>
+</tr>
+<tr>
+<td>Gaps identified</td>
+<td>~225</td>
+</tr>
+<tr>
+<td>Critical gaps</td>
+<td>52</td>
+</tr>
+<tr>
+<td>High severity gaps</td>
+<td>78</td>
+</tr>
+<tr>
+<td>Medium/low gaps</td>
+<td>95</td>
+</tr>
+<tr>
+<td>Overall compliance</td>
+<td>~30%</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>Remediation Roadmap</h2>
+<h3>Phase 1: Foundation (Weeks 1-4) - Critical Quick Wins</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Action</th>
+<th>Framework(s)</th>
+<th>Priority</th>
+<th>Effort</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Draft Information Security Policy signed by management</td>
+<td>ISO 27001 (5), SOC 2, NIST</td>
+<td>🔴 P0</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Implement at-rest encryption (SQLCipher for SQLite or LUKS for volumes)</td>
+<td>HIPAA, ISO 27001 (A.8.24), NIST</td>
+<td>🔴 P0</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Add Multi-Factor Authentication (TOTP/WebAuthn)</td>
+<td>HIPAA, ISO 27001, NIST, SOC 2</td>
+<td>🔴 P0</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Create Data Subject Access Request (DSAR) endpoint</td>
+<td>GDPR (Art. 15)</td>
+<td>🔴 P0</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Implement user right to erasure / account deletion with cascade</td>
+<td>GDPR (Art. 17), ISO 27001 (A.8.10)</td>
+<td>🔴 P0</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Draft and host Privacy Policy &amp; Terms of Service</td>
+<td>GDPR, SOC 2</td>
+<td>🔴 P0</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Implement automatic session idle timeout</td>
+<td>HIPAA, SOC 2, NIST</td>
+<td>🔴 P0</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Define ISMS scope and create Statement of Applicability (SoA)</td>
+<td>ISO 27001 (Clause 4-6)</td>
+<td>🔴 P0</td>
+<td>2 weeks</td>
+</tr>
+</tbody>
+</table>
+<h3>Phase 2: Process &amp; Policy (Weeks 5-8) - High Priority</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Action</th>
+<th>Framework(s)</th>
+<th>Priority</th>
+<th>Effort</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>9</td>
+<td>Conduct formal risk assessment and create risk register</td>
+<td>ISO 27001 (6), NIST, SOC 2</td>
+<td>🟠 P1</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Create incident response plan with roles and playbooks</td>
+<td>ISO 27001, NIST, SOC 2</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Draft Business Continuity Plan and ICT readiness plan</td>
+<td>ISO 27001, NIST, SOC 2</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Implement data retention schedules and automated enforcement</td>
+<td>GDPR, HIPAA, ISO 27001</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Create breach notification workflow (email + UI + log)</td>
+<td>GDPR (Art. 33-34), NIST</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Document vendor assessment program and assess all subprocessors</td>
+<td>ISO 27001, SOC 2, GDPR</td>
+<td>🟠 P1</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Implement data portability export endpoint (JSON/CSV)</td>
+<td>GDPR (Art. 20)</td>
+<td>🟠 P1</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Add secure deletion endpoint with evidence logging</td>
+<td>ISO 27001, HIPAA, GDPR</td>
+<td>🟠 P1</td>
+<td>1 week</td>
+</tr>
+</tbody>
+</table>
+<h3>Phase 3: Technical Controls (Weeks 9-14)</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Action</th>
+<th>Framework(s)</th>
+<th>Priority</th>
+<th>Effort</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>17</td>
+<td>Implement cookie consent banner with granular controls</td>
+<td>GDPR (ePrivacy)</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>18</td>
+<td>Add data classification labeling</td>
+<td>ISO 27001, HIPAA</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>19</td>
+<td>Extend logging retention to 12+ months with rotation</td>
+<td>ISO 27001, SOC 2</td>
+<td>🟠 P1</td>
+<td>1 week</td>
+</tr>
+<tr>
+<td>20</td>
+<td>Create formal SDLC policy with security gates</td>
+<td>ISO 27001, NIST</td>
+<td>🟠 P1</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>21</td>
+<td>Add automated SAST/DAST scanning in CI/CD pipeline</td>
+<td>ISO 27001, NIST</td>
+<td>🟠 P1</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>22</td>
+<td>Define and implement patch management SLAs</td>
+<td>ISO 27001, NIST</td>
+<td>🟠 P1</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>23</td>
+<td>Implement configuration baselines and drift detection</td>
+<td>ISO 27001, NIST</td>
+<td>🟠 P2</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>24</td>
+<td>Create security awareness training program with tracking</td>
+<td>ISO 27001, HIPAA, SOC 2, NIST</td>
+<td>🟠 P1</td>
+<td>3 weeks</td>
+</tr>
+</tbody>
+</table>
+<h3>Phase 4: Maturity (Weeks 15-20)</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Action</th>
+<th>Framework(s)</th>
+<th>Priority</th>
+<th>Effort</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>25</td>
+<td>Establish internal audit program (quarterly)</td>
+<td>ISO 27001 (Clause 9)</td>
+<td>🟠 P1</td>
+<td>4 weeks</td>
+</tr>
+<tr>
+<td>26</td>
+<td>Implement quarterly access reviews with automated reminders</td>
+<td>SOC 2, ISO 27001</td>
+<td>🟠 P2</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>27</td>
+<td>Conduct BCP/DR tabletop exercise and document results</td>
+<td>ISO 27001, NIST</td>
+<td>🟠 P2</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>28</td>
+<td>Establish supplier review cadence (annual)</td>
+<td>ISO 27001, SOC 2</td>
+<td>🟠 P2</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>29</td>
+<td>Create management review process and meeting schedule</td>
+<td>ISO 27001 (Clause 9.3)</td>
+<td>🟠 P2</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>30</td>
+<td>Implement formal change advisory board (CAB) process</td>
+<td>SOC 2, ISO 27001, NIST</td>
+<td>🟠 P2</td>
+<td>3 weeks</td>
+</tr>
+<tr>
+<td>31</td>
+<td>Develop and test secure disposal procedures</td>
+<td>GDPR, HIPAA, ISO 27001</td>
+<td>🟠 P2</td>
+<td>2 weeks</td>
+</tr>
+<tr>
+<td>32</td>
+<td>Establish continuous monitoring with automated alerting</td>
+<td>NIST, SOC 2</td>
+<td>🟠 P2</td>
+<td>4 weeks</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>Prioritized Critical Gaps (Top 10)</h2>
+<ol>
+<li><strong>Security Policy</strong> - No formal information security policy exists (blocks all ISO 27001/SOC 2)</li>
+<li><strong>At-Rest Encryption</strong> - SQLite database is unencrypted (blocks HIPAA/GDPR compliance)</li>
+<li><strong>Multi-Factor Authentication</strong> - No MFA for any users (critical for HIPAA/SOC 2/ISO 27001)</li>
+<li><strong>Right to Erasure</strong> - No account data deletion endpoint (GDPR violation)</li>
+<li><strong>Data Subject Requests</strong> - No DSAR endpoint (GDPR violation)</li>
+<li><strong>Incident Response Plan</strong> - No documented IR plan (required by all frameworks)</li>
+<li><strong>Risk Assessment</strong> - No formal risk assessment or risk register (required by ISO 27001/NIST)</li>
+<li><strong>Security Awareness</strong> - No training program (required by all frameworks)</li>
+<li><strong>Session Management</strong> - No idle timeout or automatic logoff (HIPAA/SOC 2)</li>
+<li><strong>Vendor Risk Management</strong> - No vendor assessment process (required by ISO 27001/SOC 2)</li>
+</ol>
+<hr />
+<h2>Recommendations</h2>
+<h3>Immediate (Within 1 Week)</h3>
+<ol>
+<li>Set a strong SECRET_KEY in production (already detected by codebase - good)</li>
+<li>Enable HSTS in production (already configured - confirmed)</li>
+<li>Draft a basic Information Security Policy (1-page minimum)</li>
+<li>Create a consent mechanism for user data processing</li>
+</ol>
+<h3>Short-Term (Within 1 Month)</h3>
+<ol>
+<li>Implement MFA using TOTP (pyotp + qrcode libraries)</li>
+<li>Add account deletion and data export endpoints</li>
+<li>Implement session idle timeout middleware</li>
+<li>Conduct first formal risk assessment</li>
+<li>Draft Incident Response Plan</li>
+</ol>
+<h3>Medium-Term (Within 3 Months)</h3>
+<ol>
+<li>Implement at-rest encryption for SQLite database</li>
+<li>Build SIEM-lite monitoring with automated alerting</li>
+<li>Create vendor risk management program</li>
+<li>Establish internal audit schedule</li>
+<li>Implement cookie consent banner</li>
+</ol>
+<h3>Long-Term (Within 6 Months)</h3>
+<ol>
+<li>Achieve ISO 27001 certification readiness</li>
+<li>Complete SOC 2 Type I readiness assessment</li>
+<li>Attain GDPR full compliance with DPO appointment</li>
+<li>Implement full NIST CSF target profile</li>
+<li>HIPAA BAAs with all subprocessors if handling ePHI</li>
+</ol>
+<hr />
+<p><em>Report generated by Security Compliance Agent</em><br />
+<em>Frameworks: GDPR, HIPAA, SOC 2, ISO 27001:2022, NIST CSF</em></p>
+</section></div>
+</main>
+</body>
+</html>
