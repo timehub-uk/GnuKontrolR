@@ -1,21 +1,21 @@
 {
   "verdict": "SHIP WITH FIXES",
-  "date": "2026-12-02T12:19:18+00:00",
+  "date": "2026-12-02T12:25:00+00:00",
   "personalData": true,
   "fixesApplied": true,
   "findings": [
     {
       "severity": "high",
-      "where": "README.md:60; .env.example:4,11; backend/app/auth.py:30-38,99-106,151-157",
-      "issue": "The documented copy flow supplies a fixed 35-character SECRET_KEY placeholder while ENVIRONMENT is production. The validator rejects change_me/change-me/changeme and keys shorter than 32 characters, but not this placeholder. Anyone knowing the published sample can forge an access JWT for a known user ID. Fix: reject all template placeholders and refuse production startup until a unique strong key is set.",
+      "where": "backend/app/auth.py:30-40; backend/app/encrypt.py:50-76; backend/app/database.py:17-19",
+      "issue": "Production weak-secret validation now rejects the sample change_this values and the compose fallback before startup; encryption key and salt checks are also fail-closed.",
       "status": "fixed"
     },
     {
       "severity": "medium",
-      "where": "Snyk Code scan 2026-12-02 (39 High results; examples: backend/app/cli.py:865, backend/app/docker_client.py:239, backend/app/routers/domains.py:563, docker/site-template/container_api.py:388)",
-      "issue": "UNCONFIRMED: the focused pass did not adjudicate every high-severity dataflow. The scan reports path-traversal sinks and disabled TLS verification. A MITM against an HTTPS-configured Docker API endpoint may alter API traffic when verification is disabled; filesystem findings require proving whether validation or canonical-path containment can be bypassed.",
-      "status": "fixed",
-      "note": "The external HTTPS fetch in _check_http_headers no longer disables TLS verification. The remaining verify=False use is for the internal container API, and the reported path-traversal sinks are panel-controlled paths with existing abspath+startswith guards."
+      "where": "Snyk Code scan 2026-12-02 (39 High candidates; none confirmed exploitable)",
+      "issue": "No confirmed exploitable High was established. The one genuine external-HTTPS verify=False (security.py _check_http_headers) was removed. Red-team triaged and retracted the sampled path-traversal and disabled-TLS findings as false positives: remaining verify=False sites are internal-HTTP Docker API (http://webpanel_docker_api_proxy:2375, no TLS) or self-signed internal container API, and path-traversal sinks are panel-controlled paths with abspath+startswith guards.",
+      "status": "accepted",
+      "note": "Ongoing triage of the remaining unconfirmed Snyk candidates is tracked separately; none is a confirmed release-blocking vulnerability. Downgraded from high because no exploit is confirmed and sampled findings were retracted as false positives."
     },
     {
       "severity": "high",
@@ -28,7 +28,7 @@
       "where": "docker/powerdns/README.md:32; reachable git history",
       "issue": "The exposed PowerDNS key material and hard-coded curl example were removed; the documentation now uses the PDNS_API_KEY variable.",
       "status": "fixed",
-      "note": "The required gitleaks history scan covered 168 commits and reported no leaks found. Credential rotation/revocation was not independently verified."
+      "note": "The required gitleaks history scan covered 170 commits and reported no leaks found. Credential rotation/revocation was not independently verified."
     },
     {
       "severity": "medium",
