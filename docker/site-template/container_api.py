@@ -14,6 +14,7 @@ Filesystem layout (enforced by this API):
   /var/config/ssl        — SECURE: SSL certificates        (API only)
   /var/db                — SECURE: SQLite DB + SSH keys    (root only)
 """
+
 import os
 import re
 import shutil
@@ -38,19 +39,22 @@ log = logging.getLogger("container-api")
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MB max request body
 
-DOMAIN    = os.environ.get("DOMAIN", "localhost")
+DOMAIN = os.environ.get("DOMAIN", "localhost")
 API_TOKEN = os.environ.get("CONTAINER_API_TOKEN", "")
 
 # Refuse to start without a token — unauthenticated container APIs are a critical risk
 if not API_TOKEN:
     import sys
-    log.critical("CONTAINER_API_TOKEN is not set. Refusing to start — all requests would be unauthenticated.")
+
+    log.critical(
+        "CONTAINER_API_TOKEN is not set. Refusing to start — all requests would be unauthenticated."
+    )
     sys.exit(1)
 
 # ── Simple in-process rate limiter ───────────────────────────────────────────
 _rate: dict[str, list] = defaultdict(list)
-RATE_LIMIT   = 60   # requests
-RATE_WINDOW  = 60   # seconds
+RATE_LIMIT = 60  # requests
+RATE_WINDOW = 60  # seconds
 
 
 def _check_rate(ip: str):
@@ -62,42 +66,82 @@ def _check_rate(ip: str):
         abort(429)
     _rate[ip].append(now)
 
+
 # ── Bind to internal network interface only ───────────────────────────────────
 LISTEN_HOST = "0.0.0.0"  # Docker network only — not mapped to host; see docker run
 
 # Filesystem areas
-PUBLIC_ROOT      = Path("/var/www/html")
-UPLOADS_DIR      = Path("/var/customer/uploads")
-PRIVATE_DIR      = Path("/var/customer/private")
-BACKUPS_DIR      = Path("/var/customer/backups")
+PUBLIC_ROOT = Path("/var/www/html")
+UPLOADS_DIR = Path("/var/customer/uploads")
+PRIVATE_DIR = Path("/var/customer/private")
+BACKUPS_DIR = Path("/var/customer/backups")
 
-SECURE_ROOT      = Path("/var/config")
-NGINX_CONF_DIR   = SECURE_ROOT / "nginx"
-PHP_CONF_DIR     = SECURE_ROOT / "php"
-ENV_DIR          = SECURE_ROOT / "env"
-SSL_DIR          = SECURE_ROOT / "ssl"
-DB_DIR           = Path("/var/db")
+SECURE_ROOT = Path("/var/config")
+NGINX_CONF_DIR = SECURE_ROOT / "nginx"
+PHP_CONF_DIR = SECURE_ROOT / "php"
+ENV_DIR = SECURE_ROOT / "env"
+SSL_DIR = SECURE_ROOT / "ssl"
+DB_DIR = Path("/var/db")
 
 TEXT_EXTS = {
-    ".php", ".html", ".htm", ".js", ".jsx", ".ts", ".tsx",
-    ".css", ".scss", ".json", ".xml", ".yaml", ".yml", ".toml",
-    ".env", ".ini", ".conf", ".txt", ".md", ".sh", ".py",
-    ".htaccess", ".log", ".sql",
+    ".php",
+    ".html",
+    ".htm",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".css",
+    ".scss",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".env",
+    ".ini",
+    ".conf",
+    ".txt",
+    ".md",
+    ".sh",
+    ".py",
+    ".htaccess",
+    ".log",
+    ".sql",
 }
 
 ALLOWED_COMMANDS = {
-    "composer_install": ["composer", "install", "--no-interaction", "--working-dir", str(PUBLIC_ROOT)],
-    "composer_update":  ["composer", "update",  "--no-interaction", "--working-dir", str(PUBLIC_ROOT)],
-    "npm_install":  ["npm", "install",  "--prefix", str(PUBLIC_ROOT)],
-    "npm_build":    ["npm", "run", "build", "--prefix", str(PUBLIC_ROOT)],
+    "composer_install": [
+        "composer",
+        "install",
+        "--no-interaction",
+        "--working-dir",
+        str(PUBLIC_ROOT),
+    ],
+    "composer_update": [
+        "composer",
+        "update",
+        "--no-interaction",
+        "--working-dir",
+        str(PUBLIC_ROOT),
+    ],
+    "npm_install": ["npm", "install", "--prefix", str(PUBLIC_ROOT)],
+    "npm_build": ["npm", "run", "build", "--prefix", str(PUBLIC_ROOT)],
     "artisan_migrate": ["php", str(PUBLIC_ROOT / "artisan"), "migrate", "--force"],
-    "artisan_cache":   ["php", str(PUBLIC_ROOT / "artisan"), "config:cache"],
-    "wp_cache_flush":  ["wp", "--path", str(PUBLIC_ROOT), "--allow-root", "cache", "flush"],
-    "php_version":     ["php", "--version"],
-    "node_version":    ["node", "--version"],
-    "reload_nginx":    ["supervisorctl", "restart", "nginx"],
-    "reload_php":      ["supervisorctl", "restart", "php-fpm"],
-    "reload_apache":   ["supervisorctl", "restart", "apache2"],
+    "artisan_cache": ["php", str(PUBLIC_ROOT / "artisan"), "config:cache"],
+    "wp_cache_flush": [
+        "wp",
+        "--path",
+        str(PUBLIC_ROOT),
+        "--allow-root",
+        "cache",
+        "flush",
+    ],
+    "php_version": ["php", "--version"],
+    "node_version": ["node", "--version"],
+    "reload_nginx": ["supervisorctl", "restart", "nginx"],
+    "reload_php": ["supervisorctl", "restart", "php-fpm"],
+    "reload_apache": ["supervisorctl", "restart", "apache2"],
 }
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -113,7 +157,7 @@ def _verify_token():
     if not auth.startswith("Bearer "):
         log.warning("Missing Authorization header from %s", request.remote_addr)
         abort(401)
-    provided = auth[len("Bearer "):]
+    provided = auth[len("Bearer ") :]
     if not hmac.compare_digest(provided.encode(), API_TOKEN.encode()):
         log.warning("Bad token from %s", request.remote_addr)
         abort(403)
@@ -125,7 +169,15 @@ def _verify_token():
             abort(403)
         _seen_nonces.add(req_id)
         body = request.get_data()
-        msg = request.method.encode() + b"|" + request.path.encode() + b"|" + req_id.encode() + b"|" + body
+        msg = (
+            request.method.encode()
+            + b"|"
+            + request.path.encode()
+            + b"|"
+            + req_id.encode()
+            + b"|"
+            + body
+        )
         expected = hmac.new(API_TOKEN.encode(), msg, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected):
             log.warning("Bad request signature from %s", request.remote_addr)
@@ -138,7 +190,9 @@ def _sign_response(response):
     req_id = request.headers.get("X-Request-Id", "")
     if req_id and API_TOKEN:
         body = response.get_data()
-        sig = hmac.new(API_TOKEN.encode(), req_id.encode() + b"|" + body, hashlib.sha256).hexdigest()
+        sig = hmac.new(
+            API_TOKEN.encode(), req_id.encode() + b"|" + body, hashlib.sha256
+        ).hexdigest()
         response.headers["X-Response-Signature"] = sig
     return response
 
@@ -164,6 +218,7 @@ def _add_security_headers(response):
 
 # ── Path safety ───────────────────────────────────────────────────────────────
 
+
 def _safe(base: Path, rel: str) -> Path:
     if not re.match(r"^[a-zA-Z0-9_./\-]+$", rel):
         abort(400)
@@ -186,24 +241,27 @@ def _safe(base: Path, rel: str) -> Path:
     return target
 
 
-def _safe_name(s: str, pattern: str = r'[^a-zA-Z0-9._-]') -> str:
-    return re.sub(pattern, '', s)
+def _safe_name(s: str, pattern: str = r"[^a-zA-Z0-9._-]") -> str:
+    return re.sub(pattern, "", s)
 
 
 def _dir_listing(directory: Path, rel: str = "") -> dict:
     entries = []
     for item in sorted(directory.iterdir()):
         stat = item.stat()
-        entries.append({
-            "name":     item.name,
-            "type":     "dir" if item.is_dir() else "file",
-            "size":     stat.st_size,
-            "readable": item.suffix.lower() in TEXT_EXTS,
-        })
+        entries.append(
+            {
+                "name": item.name,
+                "type": "dir" if item.is_dir() else "file",
+                "size": stat.st_size,
+                "readable": item.suffix.lower() in TEXT_EXTS,
+            }
+        )
     return {"path": rel or "/", "entries": entries}
 
 
 # ── Health ────────────────────────────────────────────────────────────────────
+
 
 @app.get("/health")
 def health():
@@ -214,31 +272,40 @@ def health():
 def info():
     _verify_token()
     su = shutil.disk_usage(str(PUBLIC_ROOT))
-    return jsonify({
-        "domain":    DOMAIN,
-        "disk": {
-            "total_mb": su.total // 1024**2,
-            "used_mb":  su.used  // 1024**2,
-            "free_mb":  su.free  // 1024**2,
-        },
-        "services":  _supervisor_list(),
-        "webserver": os.environ.get("WEB_SERVER", "nginx"),
-        "areas": {
-            "public":   str(PUBLIC_ROOT),
-            "uploads":  str(UPLOADS_DIR),
-            "private":  str(PRIVATE_DIR),
-            "backups":  str(BACKUPS_DIR),
-            "secure":   str(SECURE_ROOT),
-        },
-    })
+    return jsonify(
+        {
+            "domain": DOMAIN,
+            "disk": {
+                "total_mb": su.total // 1024**2,
+                "used_mb": su.used // 1024**2,
+                "free_mb": su.free // 1024**2,
+            },
+            "services": _supervisor_list(),
+            "webserver": os.environ.get("WEB_SERVER", "nginx"),
+            "areas": {
+                "public": str(PUBLIC_ROOT),
+                "uploads": str(UPLOADS_DIR),
+                "private": str(PRIVATE_DIR),
+                "backups": str(BACKUPS_DIR),
+                "secure": str(SECURE_ROOT),
+            },
+        }
+    )
 
 
 # ── Supervisor ────────────────────────────────────────────────────────────────
 
+
 def _supervisor_list():
     try:
-        r = subprocess.run(["supervisorctl", "status"], capture_output=True, text=True, timeout=5)
-        return [{"name": l.split()[0], "state": l.split()[1]} for l in r.stdout.splitlines() if len(l.split()) >= 2]
+        r = subprocess.run(
+            ["supervisorctl", "status"], capture_output=True, text=True, timeout=5
+        )
+        return [
+            {"name": l.split()[0], "state": l.split()[1]}
+            for l in r.stdout.splitlines()
+            if len(l.split()) >= 2
+        ]
     except Exception:
         return []
 
@@ -256,11 +323,14 @@ def control_service(program: str):
     if action not in ("start", "stop", "restart", "status"):
         abort(400)
     safe = re.sub(r"[^a-z0-9_-]", "", program)
-    r = subprocess.run(["supervisorctl", action, safe], capture_output=True, text=True, timeout=10)
+    r = subprocess.run(
+        ["supervisorctl", action, safe], capture_output=True, text=True, timeout=10
+    )
     return jsonify({"ok": r.returncode == 0, "output": r.stdout + r.stderr})
 
 
 # ── Public web root ───────────────────────────────────────────────────────────
+
 
 @app.get("/files/public")
 def list_public():
@@ -269,7 +339,8 @@ def list_public():
     d = _safe(PUBLIC_ROOT, rel)
     if not str(d).startswith(str(PUBLIC_ROOT.resolve())):
         abort(400)
-    if not d.exists(): abort(404)
+    if not d.exists():
+        abort(404)
     return jsonify(_dir_listing(d, rel))
 
 
@@ -280,10 +351,15 @@ def read_public_file():
     f = _safe(PUBLIC_ROOT, rel)
     if not str(f).startswith(str(PUBLIC_ROOT.resolve())):
         abort(400)
-    if not f.is_file(): abort(404)
-    if f.suffix.lower() not in TEXT_EXTS: abort(415)
-    if f.stat().st_size > 512 * 1024: abort(413)
-    return jsonify({"path": rel, "content": f.read_text(errors="replace"), "name": f.name})
+    if not f.is_file():
+        abort(404)
+    if f.suffix.lower() not in TEXT_EXTS:
+        abort(415)
+    if f.stat().st_size > 512 * 1024:
+        abort(413)
+    return jsonify(
+        {"path": rel, "content": f.read_text(errors="replace"), "name": f.name}
+    )
 
 
 @app.post("/files/public/write")
@@ -338,6 +414,7 @@ def upload_public_file():
     if "file" not in request.files:
         abort(400)
     from flask import Request as _Req
+
     f = request.files["file"]
     rel_dir = request.form.get("path", "")
     dest_dir = _safe(PUBLIC_ROOT, rel_dir)
@@ -347,7 +424,7 @@ def upload_public_file():
 
     # Sanitise filename
     fname = Path(f.filename).name if f.filename else "upload"
-    fname = re.sub(r'[^\w.\-]', '_', fname)
+    fname = re.sub(r"[^\w.\-]", "_", fname)
     dest = dest_dir / fname
 
     # Save to temp location first for scanning
@@ -360,11 +437,19 @@ def upload_public_file():
     try:
         result = subprocess.run(
             ["clamscan", "--no-summary", tmp_path],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         if result.returncode == 1:
             os.unlink(tmp_path)
-            return jsonify({"ok": False, "error": "Malware detected — file rejected", "scan": "infected"}), 400
+            return jsonify(
+                {
+                    "ok": False,
+                    "error": "Malware detected — file rejected",
+                    "scan": "infected",
+                }
+            ), 400
         scan_result = "clean"
     except FileNotFoundError:
         scan_result = "clamscan_not_installed"
@@ -376,17 +461,22 @@ def upload_public_file():
     if not str(dest_resolved).startswith(str(PUBLIC_ROOT.resolve())):
         abort(400)
     shutil.move(tmp_path, str(dest_resolved))  # codeql[py/path-injection]
-    shutil.chown(str(dest_resolved), "www-data", "www-data")  # codeql[py/path-injection]
+    shutil.chown(
+        str(dest_resolved), "www-data", "www-data"
+    )  # codeql[py/path-injection]
 
-    return jsonify({
-        "ok":       True,
-        "filename": dest.name,
-        "path":     str(dest.relative_to(PUBLIC_ROOT)),
-        "scan":     scan_result,
-    })
+    return jsonify(
+        {
+            "ok": True,
+            "filename": dest.name,
+            "path": str(dest.relative_to(PUBLIC_ROOT)),
+            "scan": scan_result,
+        }
+    )
 
 
 # ── Uploads / Private ─────────────────────────────────────────────────────────
+
 
 @app.get("/files/uploads")
 def list_uploads():
@@ -411,13 +501,13 @@ def list_private():
 # ── Config backup helpers ─────────────────────────────────────────────────────
 
 CONFIG_BACKUPS_ROOT = SECURE_ROOT / ".backups"
-BACKUP_KEEP         = 3   # rolling window depth
+BACKUP_KEEP = 3  # rolling window depth
 
 AREA_DIRS = {
     "nginx": NGINX_CONF_DIR,
-    "php":   PHP_CONF_DIR,
-    "env":   ENV_DIR,
-    "ssl":   SSL_DIR,
+    "php": PHP_CONF_DIR,
+    "env": ENV_DIR,
+    "ssl": SSL_DIR,
 }
 
 
@@ -428,10 +518,10 @@ def _backup_file(filepath: Path):
         abort(400)
     if not resolved.exists():  # codeql[py/path-injection]
         return
-    area = resolved.parent.name          # nginx / php / env / ssl
+    area = resolved.parent.name  # nginx / php / env / ssl
     snap_dir = CONFIG_BACKUPS_ROOT / area / resolved.name
     snap_dir.mkdir(parents=True, exist_ok=True)
-    ts   = str(int(time.time()))
+    ts = str(int(time.time()))
     dest = snap_dir / f"{ts}.bak"
     shutil.copy2(str(filepath), str(dest))
     # Purge oldest beyond the keep limit
@@ -456,17 +546,21 @@ def list_backups(area: str):
             continue
         snaps = sorted(file_dir.glob("*.bak"), key=lambda p: int(p.stem), reverse=True)
         if snaps:
-            result.append({
-                "filename": file_dir.name,
-                "snapshots": [
-                    {
-                        "ts":       int(s.stem),
-                        "size":     s.stat().st_size,
-                        "datetime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(s.stem))),
-                    }
-                    for s in snaps
-                ],
-            })
+            result.append(
+                {
+                    "filename": file_dir.name,
+                    "snapshots": [
+                        {
+                            "ts": int(s.stem),
+                            "size": s.stat().st_size,
+                            "datetime": time.strftime(
+                                "%Y-%m-%d %H:%M:%S", time.localtime(int(s.stem))
+                            ),
+                        }
+                        for s in snaps
+                    ],
+                }
+            )
     return jsonify({"area": area, "files": result})
 
 
@@ -476,9 +570,9 @@ def restore_backup(area: str):
     _verify_token()
     if area not in AREA_DIRS:
         abort(400)
-    body     = request.json or {}
+    body = request.json or {}
     filename = body.get("filename", "")
-    ts_raw   = str(body.get("ts", ""))
+    ts_raw = str(body.get("ts", ""))
     if not re.match(r"^[a-zA-Z0-9_-]+$", filename):
         abort(400)
     if not re.match(r"^\d+$", ts_raw):
@@ -493,11 +587,11 @@ def restore_backup(area: str):
     target_resolved_str = str(target.resolve())
     if not target_resolved_str.startswith(str(SECURE_ROOT.resolve())):
         abort(400)
-    _backup_file(target)   # snapshot current before overwriting
+    _backup_file(target)  # snapshot current before overwriting
     shutil.copy2(str(snap_resolved), str(target))  # codeql[py/path-injection]
     # Reload affected service
     if area == "nginx":
-        subprocess.run(["supervisorctl", "restart", "nginx"],   timeout=10)
+        subprocess.run(["supervisorctl", "restart", "nginx"], timeout=10)
     elif area == "php":
         subprocess.run(["supervisorctl", "restart", "php-fpm"], timeout=10)
     log.info("Restored %s/%s from ts=%s", area, filename, ts_raw)
@@ -505,6 +599,7 @@ def restore_backup(area: str):
 
 
 # ── SECURE AREA (API controls only) ──────────────────────────────────────────
+
 
 @app.get("/secure/env")
 def get_env():
@@ -532,7 +627,7 @@ def set_env_var():
     """Set an env variable in the secure env file."""
     _verify_token()
     body = request.json or {}
-    key   = re.sub(r"[^A-Z0-9_]", "", body.get("key", "").upper())
+    key = re.sub(r"[^A-Z0-9_]", "", body.get("key", "").upper())
     value = body.get("value", "")
     if not key:
         abort(400)
@@ -585,10 +680,16 @@ def list_nginx_configs():
 
 
 _PHP_DANGEROUS_DIRECTIVES = {
-    "disable_functions", "disable_classes", "open_basedir",
-    "allow_url_fopen", "allow_url_include", "enable_dl",
-    "auto_prepend_file", "auto_append_file",
+    "disable_functions",
+    "disable_classes",
+    "open_basedir",
+    "allow_url_fopen",
+    "allow_url_include",
+    "enable_dl",
+    "auto_prepend_file",
+    "auto_append_file",
 }
+
 
 def _check_php_ini(content: str):
     """Reject lines that clear security-critical PHP directives."""
@@ -599,7 +700,14 @@ def _check_php_ini(content: str):
         key, _, val = stripped.partition("=")
         key = key.strip().lower()
         val = val.strip().strip('"').strip("'")
-        if key in _PHP_DANGEROUS_DIRECTIVES and val in ("", "none", "0", "false", "off", "no"):
+        if key in _PHP_DANGEROUS_DIRECTIVES and val in (
+            "",
+            "none",
+            "0",
+            "false",
+            "off",
+            "no",
+        ):
             abort(400, description=f"Setting '{key}' to empty/off is not permitted")
 
 
@@ -632,6 +740,7 @@ def _validate_pem(data: str, label: str):
         abort(400, description=f"Invalid PEM format for {label}: missing header/footer")
     # Verify the base64 body decodes without error
     import base64 as _b64
+
     lines = [l for l in stripped.splitlines() if not l.startswith("-----")]
     try:
         _b64.b64decode("".join(lines), validate=True)
@@ -645,7 +754,7 @@ def upload_ssl():
     _verify_token()
     body = request.json or {}
     cert = body.get("cert", "")
-    key  = body.get("key", "")
+    key = body.get("key", "")
     if cert:
         _validate_pem(cert, "certificate")
         _backup_file(SSL_DIR / "site.crt")
@@ -659,6 +768,7 @@ def upload_ssl():
 
 
 # ── Commands ─────────────────────────────────────────────────────────────────
+
 
 @app.post("/exec")
 def exec_command():
@@ -675,10 +785,11 @@ def exec_command():
 # ── One-Click App Marketplace ─────────────────────────────────────────────────
 # ══════════════════════════════════════════════════════════════════════════════
 
-APP_CACHE_DIR       = Path("/var/cache/gnukontrolr/apps")
-DOMAIN_TMP_DIR      = Path("/var/customer/tmp")   # per-domain tmp — real FS, not tmpfs
+APP_CACHE_DIR = Path("/var/cache/gnukontrolr/apps")
+DOMAIN_TMP_DIR = Path("/var/customer/tmp")  # per-domain tmp — real FS, not tmpfs
 INSTALLED_APPS_FILE = DB_DIR / "installed_apps.json"
-_MYSQL_PASS_FILE    = DB_DIR / "mysql_root_pass"
+_MYSQL_PASS_FILE = DB_DIR / "mysql_root_pass"
+
 
 def _mysql_root_pass() -> str:
     """Read the private MariaDB root password (written by entrypoint on first boot)."""
@@ -686,53 +797,146 @@ def _mysql_root_pass() -> str:
         return _MYSQL_PASS_FILE.read_text().strip()
     return os.environ.get("MYSQL_ROOT_PASSWORD", "")
 
+
 # In-memory job tracking (survives until container restart)
 _install_jobs: dict = {}
 
 APP_DOWNLOADS = {
-    "wordpress":  ("https://wordpress.org/latest.tar.gz",                                               "wordpress.tar.gz"),
-    "joomla":     ("https://github.com/joomla/joomla-cms/releases/download/6.1.1/Joomla_6.1.1-Stable-Full_Package.tar.gz", "joomla.tar.gz"),
-    "drupal":     ("https://www.drupal.org/download-latest/tar.gz",                                      "drupal.tar.gz"),
-    "grav":       ("https://getgrav.org/download/core/grav/latest",                                      "grav.zip"),
-    "roundcube":  ("https://github.com/roundcube/roundcubemail/releases/download/1.6.9/roundcubemail-1.6.9-complete.tar.gz", "roundcube.tar.gz"),
-    "snappymail": ("https://github.com/the-djmaze/snappymail/releases/download/v2.38.2/snappymail-2.38.2.tar.gz", "snappymail.tar.gz"),
-    "phpmyadmin": ("https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.tar.gz",  "phpmyadmin.tar.gz"),
-    "adminer":    ("https://github.com/vrana/adminer/releases/download/v4.8.1/adminer-4.8.1.php",         "adminer.php"),
-    "ghost":        ("https://registry.npmjs.org/ghost/-/ghost-6.45.0.tgz",                                                                                          "ghost.tgz"),
-    "october":      ("https://github.com/octobercms/october/archive/refs/tags/v4.2.0.tar.gz",                                                                       "october.tar.gz"),
-    "concrete":     ("https://github.com/concretecms/concretecms/releases/download/9.5.2/concrete-cms-9.5.2.zip",                                                    "concrete.zip"),
-    "typo3":        ("https://get.typo3.org/12/tar.gz",                                                                                                              "typo3.tar.gz"),
-    "strapi":       ("https://registry.npmjs.org/create-strapi-app/-/create-strapi-app-4.25.4.tgz",                                                                  "strapi.tgz"),
-    "matomo":       ("https://builds.matomo.org/matomo-5.0.3.zip",                                                                                                   "matomo.zip"),
-    "umami":        ("https://github.com/umami-software/umami/archive/refs/tags/v2.10.2.tar.gz",                                                                     "umami.tar.gz"),
-    "freshrss":     ("https://github.com/FreshRSS/FreshRSS/archive/refs/tags/1.24.1.tar.gz",                                                                        "freshrss.tar.gz"),
-    "nextcloud":    ("https://download.nextcloud.com/server/releases/nextcloud-28.0.3.tar.bz2",                                                                      "nextcloud.tar.bz2"),
-    "bookstack":    ("https://github.com/BookStackApp/BookStack/archive/refs/tags/v23.12.2.tar.gz",                                                                  "bookstack.tar.gz"),
-    "wikijs":       ("https://github.com/requarks/wiki/releases/download/v2.5.303/wiki-js.tar.gz",                                                                   "wikijs.tar.gz"),
-    "gitea":        ("https://dl.gitea.com/gitea/1.21.11/gitea-1.21.11-linux-amd64",                                                                                "gitea-bin"),
-    "codeserver":   ("https://github.com/coder/code-server/releases/download/v4.22.1/code-server-4.22.1-linux-amd64.tar.gz",                                        "codeserver.tar.gz"),
-    "n8n":          ("https://registry.npmjs.org/n8n/-/n8n-1.36.4.tgz",                                                                                             "n8n.tgz"),
-    "nodered":      ("https://registry.npmjs.org/node-red/-/node-red-4.1.11.tgz",                                                                                     "nodered.tgz"),
-    "filebrowser":  ("https://github.com/filebrowser/filebrowser/releases/download/v2.27.0/linux-amd64-filebrowser.tar.gz",                                         "filebrowser.tar.gz"),
-    "uptime":       ("https://github.com/louislam/uptime-kuma/archive/refs/tags/1.23.11.tar.gz",                                                                     "uptime-kuma.tar.gz"),
-    "vaultwarden":  ("https://github.com/1f349/vaultwarden-binary/releases/download/1.36.0/vaultwarden-linux-amd64.tar.gz",                                         "vaultwarden.tar.gz"),
-    "invoiceninja": ("https://github.com/invoiceninja/invoiceninja/releases/download/v5.8.40/invoiceninja.zip",                                                      "invoiceninja.zip"),
-    "prestashop":  ("https://github.com/PrestaShop/PrestaShop/releases/download/8.1.7/prestashop_8.1.7.zip", "prestashop.zip"),
-    "opencart":    ("https://github.com/opencart/opencart/releases/download/3.0.5.0/opencart-3.0.5.0.zip", "opencart.zip"),
-    "woocommerce": ("https://wordpress.org/latest.tar.gz", "wordpress-woo.tar.gz"),  # WP+WooCommerce
-    "piwigo":      ("https://piwigo.org/download/dlcounter.php?code=latest", "piwigo.zip"),
-    "lychee":      ("https://github.com/LycheeOrg/Lychee/releases/download/v5.5.1/Lychee.zip", "lychee.zip"),
-    "jellyfin":    ("https://repo.jellyfin.org/files/server/linux/stable/v10.11.11/amd64/jellyfin_10.11.11-amd64.tar.gz", "jellyfin.tar.gz"),
-    "moodle":      ("https://download.moodle.org/download.php/direct/stable404/moodle-latest-404.tgz", "moodle.tgz"),
-    "monica":      ("https://github.com/monicahq/monica/releases/download/v4.1.2/monica-v4.1.2.tar.bz2", "monica.tar.bz2"),
-    "yourls":      ("https://github.com/YOURLS/YOURLS/archive/refs/tags/1.10.4.zip", "yourls.zip"),
-    "grafana":     ("https://dl.grafana.com/oss/release/grafana-10.4.2.linux-amd64.tar.gz", "grafana.tar.gz"),
-    "netdata":     ("https://github.com/netdata/netdata/releases/download/v1.45.0/netdata-v1.45.0.tar.gz", "netdata.tar.gz"),
+    "wordpress": ("https://wordpress.org/latest.tar.gz", "wordpress.tar.gz"),
+    "joomla": (
+        "https://github.com/joomla/joomla-cms/releases/download/6.1.1/Joomla_6.1.1-Stable-Full_Package.tar.gz",
+        "joomla.tar.gz",
+    ),
+    "drupal": ("https://www.drupal.org/download-latest/tar.gz", "drupal.tar.gz"),
+    "grav": ("https://getgrav.org/download/core/grav/latest", "grav.zip"),
+    "roundcube": (
+        "https://github.com/roundcube/roundcubemail/releases/download/1.6.9/roundcubemail-1.6.9-complete.tar.gz",
+        "roundcube.tar.gz",
+    ),
+    "snappymail": (
+        "https://github.com/the-djmaze/snappymail/releases/download/v2.38.2/snappymail-2.38.2.tar.gz",
+        "snappymail.tar.gz",
+    ),
+    "phpmyadmin": (
+        "https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.tar.gz",
+        "phpmyadmin.tar.gz",
+    ),
+    "adminer": (
+        "https://github.com/vrana/adminer/releases/download/v4.8.1/adminer-4.8.1.php",
+        "adminer.php",
+    ),
+    "ghost": ("https://registry.npmjs.org/ghost/-/ghost-6.45.0.tgz", "ghost.tgz"),
+    "october": (
+        "https://github.com/octobercms/october/archive/refs/tags/v4.2.0.tar.gz",
+        "october.tar.gz",
+    ),
+    "concrete": (
+        "https://github.com/concretecms/concretecms/releases/download/9.5.2/concrete-cms-9.5.2.zip",
+        "concrete.zip",
+    ),
+    "typo3": ("https://get.typo3.org/12/tar.gz", "typo3.tar.gz"),
+    "strapi": (
+        "https://registry.npmjs.org/create-strapi-app/-/create-strapi-app-4.25.4.tgz",
+        "strapi.tgz",
+    ),
+    "matomo": ("https://builds.matomo.org/matomo-5.0.3.zip", "matomo.zip"),
+    "umami": (
+        "https://github.com/umami-software/umami/archive/refs/tags/v2.10.2.tar.gz",
+        "umami.tar.gz",
+    ),
+    "freshrss": (
+        "https://github.com/FreshRSS/FreshRSS/archive/refs/tags/1.24.1.tar.gz",
+        "freshrss.tar.gz",
+    ),
+    "nextcloud": (
+        "https://download.nextcloud.com/server/releases/nextcloud-28.0.3.tar.bz2",
+        "nextcloud.tar.bz2",
+    ),
+    "bookstack": (
+        "https://github.com/BookStackApp/BookStack/archive/refs/tags/v23.12.2.tar.gz",
+        "bookstack.tar.gz",
+    ),
+    "wikijs": (
+        "https://github.com/requarks/wiki/releases/download/v2.5.303/wiki-js.tar.gz",
+        "wikijs.tar.gz",
+    ),
+    "gitea": (
+        "https://dl.gitea.com/gitea/1.21.11/gitea-1.21.11-linux-amd64",
+        "gitea-bin",
+    ),
+    "codeserver": (
+        "https://github.com/coder/code-server/releases/download/v4.22.1/code-server-4.22.1-linux-amd64.tar.gz",
+        "codeserver.tar.gz",
+    ),
+    "n8n": ("https://registry.npmjs.org/n8n/-/n8n-1.36.4.tgz", "n8n.tgz"),
+    "nodered": (
+        "https://registry.npmjs.org/node-red/-/node-red-4.1.11.tgz",
+        "nodered.tgz",
+    ),
+    "filebrowser": (
+        "https://github.com/filebrowser/filebrowser/releases/download/v2.27.0/linux-amd64-filebrowser.tar.gz",
+        "filebrowser.tar.gz",
+    ),
+    "uptime": (
+        "https://github.com/louislam/uptime-kuma/archive/refs/tags/1.23.11.tar.gz",
+        "uptime-kuma.tar.gz",
+    ),
+    "vaultwarden": (
+        "https://github.com/1f349/vaultwarden-binary/releases/download/1.36.0/vaultwarden-linux-amd64.tar.gz",
+        "vaultwarden.tar.gz",
+    ),
+    "invoiceninja": (
+        "https://github.com/invoiceninja/invoiceninja/releases/download/v5.8.40/invoiceninja.zip",
+        "invoiceninja.zip",
+    ),
+    "prestashop": (
+        "https://github.com/PrestaShop/PrestaShop/releases/download/8.1.7/prestashop_8.1.7.zip",
+        "prestashop.zip",
+    ),
+    "opencart": (
+        "https://github.com/opencart/opencart/releases/download/3.0.5.0/opencart-3.0.5.0.zip",
+        "opencart.zip",
+    ),
+    "woocommerce": (
+        "https://wordpress.org/latest.tar.gz",
+        "wordpress-woo.tar.gz",
+    ),  # WP+WooCommerce
+    "piwigo": ("https://piwigo.org/download/dlcounter.php?code=latest", "piwigo.zip"),
+    "lychee": (
+        "https://github.com/LycheeOrg/Lychee/releases/download/v5.5.1/Lychee.zip",
+        "lychee.zip",
+    ),
+    "jellyfin": (
+        "https://repo.jellyfin.org/files/server/linux/stable/v10.11.11/amd64/jellyfin_10.11.11-amd64.tar.gz",
+        "jellyfin.tar.gz",
+    ),
+    "moodle": (
+        "https://download.moodle.org/download.php/direct/stable404/moodle-latest-404.tgz",
+        "moodle.tgz",
+    ),
+    "monica": (
+        "https://github.com/monicahq/monica/releases/download/v4.1.2/monica-v4.1.2.tar.bz2",
+        "monica.tar.bz2",
+    ),
+    "yourls": (
+        "https://github.com/YOURLS/YOURLS/archive/refs/tags/1.10.4.zip",
+        "yourls.zip",
+    ),
+    "grafana": (
+        "https://dl.grafana.com/oss/release/grafana-10.4.2.linux-amd64.tar.gz",
+        "grafana.tar.gz",
+    ),
+    "netdata": (
+        "https://github.com/netdata/netdata/releases/download/v1.45.0/netdata-v1.45.0.tar.gz",
+        "netdata.tar.gz",
+    ),
 }
 
 
 def _rand_str(n: int = 20) -> str:
-    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(n))
+    return "".join(
+        secrets.choice(string.ascii_letters + string.digits) for _ in range(n)
+    )
 
 
 def _push(job_id: str, msg: str):
@@ -744,7 +948,15 @@ def _push(job_id: str, msg: str):
 def _mysql_exec(sql: str) -> tuple[bool, str]:
     """Execute SQL on the private local MariaDB instance via unix socket."""
     root_pass = _mysql_root_pass()
-    cmd = ["mysql", "--socket=/var/run/mysqld/mysqld.sock", "-uroot", "--batch", "--silent", "-e", sql]
+    cmd = [
+        "mysql",
+        "--socket=/var/run/mysqld/mysqld.sock",
+        "-uroot",
+        "--batch",
+        "--silent",
+        "-e",
+        sql,
+    ]
     # Pass password via MYSQL_PWD env var so it never appears in ps aux / proc cmdline
     env = {**os.environ, "MYSQL_PWD": root_pass} if root_pass else dict(os.environ)
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
@@ -754,15 +966,21 @@ def _mysql_exec(sql: str) -> tuple[bool, str]:
 def _safe_sql_identifier(s: str, max_len: int = 32) -> str:
     """Strip all non-alphanumeric/underscore chars to make a safe SQL identifier."""
     import re as _re2
-    clean = _re2.sub(r'[^\w]', '_', s)[:max_len]
+
+    clean = _re2.sub(r"[^\w]", "_", s)[:max_len]
     if not clean or not clean[0].isalpha():
-        clean = 'db_' + clean[:max_len - 3]
+        clean = "db_" + clean[: max_len - 3]
     return clean
 
 
 def _escape_sql_string(s: str) -> str:
     """Escape a value for use inside single quotes in SQL (last-resort guard)."""
-    return s.replace('\\', '\\\\').replace("'", "\\'").replace('\0', '').replace('\n', '\\n')
+    return (
+        s.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\0", "")
+        .replace("\n", "\\n")
+    )
 
 
 def _create_db(db_name: str, db_user: str, db_pass: str) -> tuple[bool, str]:
@@ -789,16 +1007,29 @@ def _download_cached(app_id: str, url: str, filename: str, job_id: str) -> Path:
     else:
         _push(job_id, f"Downloading {app_id} from official source…")
         req = urllib.request.Request(url, headers={"User-Agent": "GnuKontrolR/1.0"})
-        with urllib.request.urlopen(req, timeout=120) as resp, open(str(dest), "wb") as fh:
+        with (
+            urllib.request.urlopen(req, timeout=120) as resp,
+            open(str(dest), "wb") as fh,
+        ):
             shutil.copyfileobj(resp, fh)
         _push(job_id, f"Downloaded {dest.stat().st_size // 1024} KB")
     return dest
 
 
 def _set_permissions(path: Path):
-    subprocess.run(["chown", "-R", "www-data:www-data", str(path)], timeout=60, check=False)
-    subprocess.run(["find", str(path), "-type", "d", "-exec", "chmod", "755", "{}", "+"], timeout=60, check=False)
-    subprocess.run(["find", str(path), "-type", "f", "-exec", "chmod", "644", "{}", "+"], timeout=60, check=False)
+    subprocess.run(
+        ["chown", "-R", "www-data:www-data", str(path)], timeout=60, check=False
+    )
+    subprocess.run(
+        ["find", str(path), "-type", "d", "-exec", "chmod", "755", "{}", "+"],
+        timeout=60,
+        check=False,
+    )
+    subprocess.run(
+        ["find", str(path), "-type", "f", "-exec", "chmod", "644", "{}", "+"],
+        timeout=60,
+        check=False,
+    )
 
 
 def _target_dir(install_path: str) -> Path:
@@ -828,6 +1059,7 @@ def _record_installed(app_id: str, result: dict):
 
 # ── Per-app installers ────────────────────────────────────────────────────────
 
+
 def _install_wordpress(cfg: dict, job_id: str) -> dict:
     url, filename = APP_DOWNLOADS["wordpress"]
     archive = _download_cached("wordpress", url, filename, job_id)
@@ -836,7 +1068,9 @@ def _install_wordpress(cfg: dict, job_id: str) -> dict:
     tgt = _target_dir(cfg.get("install_path", "/"))
     DOMAIN_TMP_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(DOMAIN_TMP_DIR)) as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         wp_src = Path(tmp) / "wordpress"
         for item in wp_src.iterdir():
             dst = tgt / item.name
@@ -853,10 +1087,15 @@ def _install_wordpress(cfg: dict, job_id: str) -> dict:
     _push(job_id, "Writing wp-config.php…")
     sample = tgt / "wp-config-sample.php"
     if not sample.exists():
-        raise RuntimeError("wp-config-sample.php not found — extraction may have failed")
+        raise RuntimeError(
+            "wp-config-sample.php not found — extraction may have failed"
+        )
     content = sample.read_text()
-    for old, new in [("database_name_here", db_name), ("username_here", db_user),
-                     ("password_here", db_pass)]:
+    for old, new in [
+        ("database_name_here", db_name),
+        ("username_here", db_user),
+        ("password_here", db_pass),
+    ]:
         content = content.replace(old, new, 1)
     # DB_HOST in wp-config stays as 'localhost' — MariaDB socket on same container
     # Replace placeholder security keys with random values
@@ -871,20 +1110,33 @@ def _install_wordpress(cfg: dict, job_id: str) -> dict:
     wp_cli = shutil.which("wp")
     if wp_cli:
         _push(job_id, "Running wp-cli installer…")
-        r = subprocess.run([
-            wp_cli, "core", "install",
-            f"--url=https://{DOMAIN}", f"--title={cfg.get('site_title','My Site')}",
-            f"--admin_user={cfg.get('admin_user','admin')}",
-            f"--admin_password={cfg['admin_pass']}",
-            f"--admin_email={cfg.get('admin_email','admin@'+DOMAIN)}",
-            "--path", str(tgt), "--allow-root",
-        ], capture_output=True, text=True, timeout=120)
+        r = subprocess.run(
+            [
+                wp_cli,
+                "core",
+                "install",
+                f"--url=https://{DOMAIN}",
+                f"--title={cfg.get('site_title', 'My Site')}",
+                f"--admin_user={cfg.get('admin_user', 'admin')}",
+                f"--admin_password={cfg['admin_pass']}",
+                f"--admin_email={cfg.get('admin_email', 'admin@' + DOMAIN)}",
+                "--path",
+                str(tgt),
+                "--allow-root",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         if r.returncode == 0:
             _push(job_id, "WordPress fully installed via WP-CLI ✓")
         else:
             _push(job_id, "WP-CLI step failed — complete setup via browser wizard")
     else:
-        _push(job_id, "WP-CLI not found — visit the site URL to complete setup via browser wizard")
+        _push(
+            job_id,
+            "WP-CLI not found — visit the site URL to complete setup via browser wizard",
+        )
 
     return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/wp-admin/"}
 
@@ -896,7 +1148,9 @@ def _install_joomla(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Joomla…")
     DOMAIN_TMP_DIR.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["tar", "-xzf", str(archive), "-C", str(tgt)], check=True, timeout=120)
+    subprocess.run(
+        ["tar", "-xzf", str(archive), "-C", str(tgt)], check=True, timeout=120
+    )
 
     db_name, db_user, db_pass = cfg["db_name"], cfg["db_user"], cfg["db_pass"]
     _push(job_id, f"Creating database `{db_name}`…")
@@ -906,7 +1160,10 @@ def _install_joomla(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Setting file permissions…")
     _set_permissions(tgt)
-    _push(job_id, "Joomla files extracted ✓ — visit the site URL to complete the web installer")
+    _push(
+        job_id,
+        "Joomla files extracted ✓ — visit the site URL to complete the web installer",
+    )
 
     return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/administrator/"}
 
@@ -919,7 +1176,9 @@ def _install_drupal(cfg: dict, job_id: str) -> dict:
     _push(job_id, "Extracting Drupal…")
     DOMAIN_TMP_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(DOMAIN_TMP_DIR)) as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]  # drupal-10.x.y/
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -935,7 +1194,10 @@ def _install_drupal(cfg: dict, job_id: str) -> dict:
 
     _set_permissions(tgt)
     _push(job_id, "Drupal extracted ✓ — complete installation via the web installer")
-    return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/core/install.php"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "admin_url": f"https://{DOMAIN}/core/install.php",
+    }
 
 
 def _install_grav(cfg: dict, job_id: str) -> dict:
@@ -1021,7 +1283,9 @@ def _install_snappymail(cfg: dict, job_id: str) -> dict:
     tgt = _target_dir(ipath)
 
     _push(job_id, "Extracting SnappyMail…")
-    subprocess.run(["tar", "-xzf", str(archive), "-C", str(tgt)], check=True, timeout=60)
+    subprocess.run(
+        ["tar", "-xzf", str(archive), "-C", str(tgt)], check=True, timeout=60
+    )
     _set_permissions(tgt)
     _push(job_id, "SnappyMail installed ✓ — no database required")
     return {"url": f"https://{DOMAIN}/{ipath}/"}
@@ -1079,7 +1343,9 @@ def _install_ghost(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Ghost…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         src = sorted(Path(tmp).iterdir())
         # npm packages extract to a "package" directory
         pkg_dir = Path(tmp) / "package"
@@ -1092,8 +1358,13 @@ def _install_ghost(cfg: dict, job_id: str) -> dict:
             (shutil.copytree if item.is_dir() else shutil.copy2)(str(item), str(dst))
 
     _push(job_id, "Running npm install --production for Ghost…")
-    subprocess.run(["npm", "install", "--production"], cwd=str(tgt),
-                   capture_output=True, timeout=300, check=False)
+    subprocess.run(
+        ["npm", "install", "--production"],
+        cwd=str(tgt),
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
 
     _push(job_id, "Writing Ghost config…")
     ghost_config = {
@@ -1111,8 +1382,14 @@ def _install_ghost(cfg: dict, job_id: str) -> dict:
     (tgt / "config.production.json").write_text(json.dumps(ghost_config, indent=2))
 
     _set_permissions(tgt)
-    _push(job_id, "Ghost installed ✓ — start with: NODE_ENV=production node index.js (port 2368)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 2368 — configure reverse proxy"}
+    _push(
+        job_id,
+        "Ghost installed ✓ — start with: NODE_ENV=production node index.js (port 2368)",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 2368 — configure reverse proxy",
+    }
 
 
 def _install_october(cfg: dict, job_id: str) -> dict:
@@ -1122,7 +1399,9 @@ def _install_october(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting October CMS…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -1137,6 +1416,7 @@ def _install_october(cfg: dict, job_id: str) -> dict:
         raise RuntimeError(f"Database creation failed: {err}")
 
     import base64
+
     app_key = "base64:" + base64.b64encode(_rand_str(32).encode()).decode()
     env_content = (
         f"APP_NAME=OctoberCMS\n"
@@ -1156,11 +1436,18 @@ def _install_october(cfg: dict, job_id: str) -> dict:
     _push(job_id, "Running October CMS install…")
     artisan = tgt / "artisan"
     if artisan.exists():
-        subprocess.run(["php", str(artisan), "october:install", "--no-interaction"],
-                       cwd=str(tgt), capture_output=True, timeout=120, check=False)
+        subprocess.run(
+            ["php", str(artisan), "october:install", "--no-interaction"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
 
     _set_permissions(tgt)
-    _push(job_id, "October CMS extracted ✓ — complete setup via browser wizard if needed")
+    _push(
+        job_id, "October CMS extracted ✓ — complete setup via browser wizard if needed"
+    )
     return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/backend/"}
 
 
@@ -1171,7 +1458,9 @@ def _install_concrete(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Concrete CMS…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["unzip", "-q", str(archive), "-d", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["unzip", "-q", str(archive), "-d", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())
         src = extracted[0] if extracted and extracted[0].is_dir() else Path(tmp)
         for item in src.iterdir():
@@ -1187,7 +1476,9 @@ def _install_concrete(cfg: dict, job_id: str) -> dict:
         raise RuntimeError(f"Database creation failed: {err}")
 
     _set_permissions(tgt)
-    _push(job_id, "Concrete CMS extracted ✓ — complete setup via browser install wizard")
+    _push(
+        job_id, "Concrete CMS extracted ✓ — complete setup via browser install wizard"
+    )
     return {"url": f"https://{DOMAIN}/index.php/install"}
 
 
@@ -1198,7 +1489,9 @@ def _install_typo3(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting TYPO3…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -1216,7 +1509,9 @@ def _install_typo3(cfg: dict, job_id: str) -> dict:
     (tgt / "FIRST_INSTALL").touch()
 
     _set_permissions(tgt)
-    _push(job_id, "TYPO3 extracted ✓ — visit the site URL to complete installation wizard")
+    _push(
+        job_id, "TYPO3 extracted ✓ — visit the site URL to complete installation wizard"
+    )
     return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/typo3/"}
 
 
@@ -1227,7 +1522,9 @@ def _install_strapi(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Strapi package…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         # npm tarballs extract to a `package/` subdirectory
         src = Path(tmp) / "package"
         if not src.exists():
@@ -1246,6 +1543,7 @@ def _install_strapi(cfg: dict, job_id: str) -> dict:
         raise RuntimeError(f"Database creation failed: {err}")
 
     import base64
+
     keys = ",".join(base64.b64encode(_rand_str(16).encode()).decode() for _ in range(4))
     env_content = (
         f"HOST=0.0.0.0\n"
@@ -1265,13 +1563,17 @@ def _install_strapi(cfg: dict, job_id: str) -> dict:
     (tgt / ".env").write_text(env_content)
 
     _push(job_id, "Running npm install for Strapi…")
-    subprocess.run(["npm", "install"], cwd=str(tgt),
-                   capture_output=True, timeout=300, check=False)
+    subprocess.run(
+        ["npm", "install"], cwd=str(tgt), capture_output=True, timeout=300, check=False
+    )
 
     _set_permissions(tgt)
     _push(job_id, "Strapi installed ✓ — start with: npm run start (port 1337)")
-    return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/admin/",
-            "note": "Runs on port 1337 — configure reverse proxy"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "admin_url": f"https://{DOMAIN}/admin/",
+        "note": "Runs on port 1337 — configure reverse proxy",
+    }
 
 
 def _install_matomo(cfg: dict, job_id: str) -> dict:
@@ -1282,7 +1584,9 @@ def _install_matomo(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Matomo…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["unzip", "-q", str(archive), "-d", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["unzip", "-q", str(archive), "-d", tmp], check=True, timeout=120
+        )
         src = Path(tmp) / "matomo"
         if not src.exists():
             extracted = sorted(Path(tmp).iterdir())
@@ -1311,7 +1615,9 @@ def _install_umami(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Umami…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -1332,12 +1638,23 @@ def _install_umami(cfg: dict, job_id: str) -> dict:
     (tgt / ".env").write_text(env_content)
 
     _push(job_id, "Running npm install && npm run build for Umami…")
-    subprocess.run(["npm", "install"], cwd=str(tgt), capture_output=True, timeout=300, check=False)
-    subprocess.run(["npm", "run", "build"], cwd=str(tgt), capture_output=True, timeout=300, check=False)
+    subprocess.run(
+        ["npm", "install"], cwd=str(tgt), capture_output=True, timeout=300, check=False
+    )
+    subprocess.run(
+        ["npm", "run", "build"],
+        cwd=str(tgt),
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
 
     _set_permissions(tgt)
     _push(job_id, "Umami installed ✓ — start with: npm run start (port 3000)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 3000 — configure reverse proxy"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 3000 — configure reverse proxy",
+    }
 
 
 def _install_freshrss(cfg: dict, job_id: str) -> dict:
@@ -1348,7 +1665,9 @@ def _install_freshrss(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting FreshRSS…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -1377,7 +1696,9 @@ def _install_nextcloud(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Nextcloud (this may take a while)…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xjf", str(archive), "-C", tmp], check=True, timeout=300)
+        subprocess.run(
+            ["tar", "-xjf", str(archive), "-C", tmp], check=True, timeout=300
+        )
         src = Path(tmp) / "nextcloud"
         if not src.exists():
             src = sorted(Path(tmp).iterdir())[0]
@@ -1395,7 +1716,10 @@ def _install_nextcloud(cfg: dict, job_id: str) -> dict:
 
     _set_permissions(tgt)
     _push(job_id, "Nextcloud extracted ✓ — complete setup via browser install wizard")
-    return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/index.php/login"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "admin_url": f"https://{DOMAIN}/index.php/login",
+    }
 
 
 def _install_bookstack(cfg: dict, job_id: str) -> dict:
@@ -1405,7 +1729,9 @@ def _install_bookstack(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting BookStack…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -1420,6 +1746,7 @@ def _install_bookstack(cfg: dict, job_id: str) -> dict:
         raise RuntimeError(f"Database creation failed: {err}")
 
     import base64
+
     app_key = "base64:" + base64.b64encode(_rand_str(32).encode()).decode()
     env_content = (
         f"APP_KEY={app_key}\n"
@@ -1436,14 +1763,24 @@ def _install_bookstack(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Running composer install for BookStack…")
     if shutil.which("composer"):
-        subprocess.run(["composer", "install", "--no-dev", "--no-interaction"],
-                       cwd=str(tgt), capture_output=True, timeout=300, check=False)
+        subprocess.run(
+            ["composer", "install", "--no-dev", "--no-interaction"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
 
     _push(job_id, "Running database migrations…")
     artisan = tgt / "artisan"
     if artisan.exists():
-        subprocess.run(["php", str(artisan), "migrate", "--force"],
-                       cwd=str(tgt), capture_output=True, timeout=120, check=False)
+        subprocess.run(
+            ["php", str(artisan), "migrate", "--force"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
 
     _set_permissions(tgt)
     _push(job_id, "BookStack installed ✓ — default login: admin@admin.com / password")
@@ -1456,7 +1793,9 @@ def _install_wikijs(cfg: dict, job_id: str) -> dict:
     tgt = _target_dir(cfg.get("install_path", "/"))
 
     _push(job_id, "Extracting Wiki.js…")
-    subprocess.run(["tar", "-xzf", str(archive), "-C", str(tgt)], check=True, timeout=120)
+    subprocess.run(
+        ["tar", "-xzf", str(archive), "-C", str(tgt)], check=True, timeout=120
+    )
 
     db_name, db_user, db_pass = cfg["db_name"], cfg["db_user"], cfg["db_pass"]
     _push(job_id, f"Creating database `{db_name}`…")
@@ -1480,7 +1819,10 @@ def _install_wikijs(cfg: dict, job_id: str) -> dict:
 
     _set_permissions(tgt)
     _push(job_id, "Wiki.js installed ✓ — start with: node server (port 3000)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 3000 — configure reverse proxy"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 3000 — configure reverse proxy",
+    }
 
 
 def _install_gitea(cfg: dict, job_id: str) -> dict:
@@ -1517,9 +1859,17 @@ def _install_gitea(cfg: dict, job_id: str) -> dict:
     (conf_dir / "app.ini").write_text(app_ini)
 
     _set_permissions(tgt)
-    subprocess.run(["chown", "-R", "www-data:www-data", str(data_dir)], check=False, timeout=30)
-    _push(job_id, "Gitea installed ✓ — start with: ./gitea web --config /var/customer/private/gitea/conf/app.ini (port 3000)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 3000 — configure reverse proxy"}
+    subprocess.run(
+        ["chown", "-R", "www-data:www-data", str(data_dir)], check=False, timeout=30
+    )
+    _push(
+        job_id,
+        "Gitea installed ✓ — start with: ./gitea web --config /var/customer/private/gitea/conf/app.ini (port 3000)",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 3000 — configure reverse proxy",
+    }
 
 
 def _install_codeserver(cfg: dict, job_id: str) -> dict:
@@ -1528,7 +1878,9 @@ def _install_codeserver(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting code-server…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=300)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=300
+        )
         extracted = sorted(Path(tmp).iterdir())[0]  # code-server-4.x.y-linux-amd64/
         bin_src = extracted / "bin" / "code-server"
         if bin_src.exists():
@@ -1549,9 +1901,14 @@ def _install_codeserver(cfg: dict, job_id: str) -> dict:
     script_path.write_text(start_script)
     script_path.chmod(0o700)
 
-    _push(job_id, "code-server installed ✓ — run /var/customer/private/code-server.sh to start (port 8080)")
-    return {"url": f"https://{DOMAIN}",
-            "note": "Runs on port 8080 — configure reverse proxy. Start: /var/customer/private/code-server.sh"}
+    _push(
+        job_id,
+        "code-server installed ✓ — run /var/customer/private/code-server.sh to start (port 8080)",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 8080 — configure reverse proxy. Start: /var/customer/private/code-server.sh",
+    }
 
 
 def _install_n8n(cfg: dict, job_id: str) -> dict:
@@ -1561,7 +1918,9 @@ def _install_n8n(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting n8n…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         src = Path(tmp) / "package"
         if not src.exists():
             extracted = sorted(Path(tmp).iterdir())
@@ -1589,12 +1948,23 @@ def _install_n8n(cfg: dict, job_id: str) -> dict:
 
     if shutil.which("node"):
         _push(job_id, "Running npm install for n8n…")
-        subprocess.run(["npm", "install"], cwd=str(tgt),
-                       capture_output=True, timeout=300, check=False)
+        subprocess.run(
+            ["npm", "install"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
 
     _set_permissions(tgt)
-    _push(job_id, "n8n installed ✓ — start with: node node_modules/n8n/bin/n8n start (port 5678)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 5678 — configure reverse proxy"}
+    _push(
+        job_id,
+        "n8n installed ✓ — start with: node node_modules/n8n/bin/n8n start (port 5678)",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 5678 — configure reverse proxy",
+    }
 
 
 def _install_nodered(cfg: dict, job_id: str) -> dict:
@@ -1604,7 +1974,9 @@ def _install_nodered(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Node-RED…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         src = Path(tmp) / "package"
         if not src.exists():
             extracted = sorted(Path(tmp).iterdir())
@@ -1616,13 +1988,15 @@ def _install_nodered(cfg: dict, job_id: str) -> dict:
             (shutil.copytree if item.is_dir() else shutil.copy2)(str(item), str(dst))
 
     _push(job_id, "Running npm install for Node-RED…")
-    subprocess.run(["npm", "install"], cwd=str(tgt),
-                   capture_output=True, timeout=300, check=False)
+    subprocess.run(
+        ["npm", "install"], cwd=str(tgt), capture_output=True, timeout=300, check=False
+    )
 
     admin_user = cfg.get("admin_user", "admin")
     admin_pass = cfg.get("admin_pass", _rand_str(16))
     # Use a sha256 hash for the Node-RED credentials (bcrypt preferred but may not be available)
     import hashlib
+
     pass_hash = hashlib.sha256(admin_pass.encode()).hexdigest()
     settings_js = (
         f"module.exports = {{\n"
@@ -1646,7 +2020,10 @@ def _install_nodered(cfg: dict, job_id: str) -> dict:
 
     _set_permissions(tgt)
     _push(job_id, "Node-RED installed ✓ — start with: node red.js (port 1880)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 1880 — configure reverse proxy"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 1880 — configure reverse proxy",
+    }
 
 
 def _install_filebrowser(cfg: dict, job_id: str) -> dict:
@@ -1659,7 +2036,11 @@ def _install_filebrowser(cfg: dict, job_id: str) -> dict:
         bin_candidates = list(Path(tmp).glob("**/filebrowser"))
         if not bin_candidates:
             # Some releases use different name
-            bin_candidates = [p for p in Path(tmp).iterdir() if p.is_file() and p.stat().st_mode & 0o111]
+            bin_candidates = [
+                p
+                for p in Path(tmp).iterdir()
+                if p.is_file() and p.stat().st_mode & 0o111
+            ]
         if bin_candidates:
             dest_bin = Path("/usr/local/bin/filebrowser")
             shutil.copy2(str(bin_candidates[0]), str(dest_bin))
@@ -1681,9 +2062,14 @@ def _install_filebrowser(cfg: dict, job_id: str) -> dict:
     config_path = Path("/var/customer/private/.filebrowser.json")
     config_path.write_text(json.dumps(fb_config, indent=2))
 
-    _push(job_id, "File Browser installed ✓ — start: filebrowser -c /var/customer/private/.filebrowser.json (port 8080)")
-    return {"url": f"https://{DOMAIN}",
-            "note": f"Runs on port 8080. First run: filebrowser users add {admin_user} {admin_pass} --perm.admin"}
+    _push(
+        job_id,
+        "File Browser installed ✓ — start: filebrowser -c /var/customer/private/.filebrowser.json (port 8080)",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": f"Runs on port 8080. First run: filebrowser users add {admin_user} {admin_pass} --perm.admin",
+    }
 
 
 def _install_uptime(cfg: dict, job_id: str) -> dict:
@@ -1693,7 +2079,9 @@ def _install_uptime(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Uptime Kuma…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())[0]  # uptime-kuma-1.x.y/
         for item in extracted.iterdir():
             dst = tgt / item.name
@@ -1702,12 +2090,23 @@ def _install_uptime(cfg: dict, job_id: str) -> dict:
             (shutil.copytree if item.is_dir() else shutil.copy2)(str(item), str(dst))
 
     _push(job_id, "Running npm install --production for Uptime Kuma…")
-    subprocess.run(["npm", "install", "--production"], cwd=str(tgt),
-                   capture_output=True, timeout=300, check=False)
+    subprocess.run(
+        ["npm", "install", "--production"],
+        cwd=str(tgt),
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
 
     _set_permissions(tgt)
-    _push(job_id, "Uptime Kuma installed ✓ — start with: node server/server.js (port 3001)")
-    return {"url": f"https://{DOMAIN}", "note": "Runs on port 3001 — configure reverse proxy"}
+    _push(
+        job_id,
+        "Uptime Kuma installed ✓ — start with: node server/server.js (port 3001)",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Runs on port 3001 — configure reverse proxy",
+    }
 
 
 def _install_vaultwarden(cfg: dict, job_id: str) -> dict:
@@ -1721,7 +2120,11 @@ def _install_vaultwarden(cfg: dict, job_id: str) -> dict:
         subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=60)
         bin_candidates = list(Path(tmp).glob("**/vaultwarden"))
         if not bin_candidates:
-            bin_candidates = [p for p in Path(tmp).iterdir() if p.is_file() and p.stat().st_mode & 0o111]
+            bin_candidates = [
+                p
+                for p in Path(tmp).iterdir()
+                if p.is_file() and p.stat().st_mode & 0o111
+            ]
         if bin_candidates:
             dest_bin = Path("/usr/local/bin/vaultwarden")
             shutil.copy2(str(bin_candidates[0]), str(dest_bin))
@@ -1744,11 +2147,19 @@ def _install_vaultwarden(cfg: dict, job_id: str) -> dict:
     env_file = data_dir / ".env"
     env_file.write_text(env_content)
 
-    subprocess.run(["chown", "-R", "www-data:www-data", str(data_dir)], check=False, timeout=30)
-    _push(job_id, f"Vaultwarden installed ✓ — start: vaultwarden (port 8000). Admin token: {admin_token}")
-    return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/admin/",
-            "admin_token": admin_token,
-            "note": f"Runs on port 8000 — configure reverse proxy. SAVE admin token: {admin_token}"}
+    subprocess.run(
+        ["chown", "-R", "www-data:www-data", str(data_dir)], check=False, timeout=30
+    )
+    _push(
+        job_id,
+        f"Vaultwarden installed ✓ — start: vaultwarden (port 8000). Admin token: {admin_token}",
+    )
+    return {
+        "url": f"https://{DOMAIN}",
+        "admin_url": f"https://{DOMAIN}/admin/",
+        "admin_token": admin_token,
+        "note": f"Runs on port 8000 — configure reverse proxy. SAVE admin token: {admin_token}",
+    }
 
 
 def _install_invoiceninja(cfg: dict, job_id: str) -> dict:
@@ -1758,7 +2169,9 @@ def _install_invoiceninja(cfg: dict, job_id: str) -> dict:
 
     _push(job_id, "Extracting Invoice Ninja…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["unzip", "-q", str(archive), "-d", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["unzip", "-q", str(archive), "-d", tmp], check=True, timeout=120
+        )
         extracted = sorted(Path(tmp).iterdir())
         src = extracted[0] if extracted and extracted[0].is_dir() else Path(tmp)
         for item in src.iterdir():
@@ -1774,6 +2187,7 @@ def _install_invoiceninja(cfg: dict, job_id: str) -> dict:
         raise RuntimeError(f"Database creation failed: {err}")
 
     import base64
+
     app_key = "base64:" + base64.b64encode(_rand_str(32).encode()).decode()
     env_content = (
         f"APP_NAME='Invoice Ninja'\n"
@@ -1792,12 +2206,27 @@ def _install_invoiceninja(cfg: dict, job_id: str) -> dict:
     _push(job_id, "Running artisan key:generate & migrations…")
     artisan = tgt / "artisan"
     if artisan.exists():
-        subprocess.run(["php", str(artisan), "key:generate", "--force"],
-                       cwd=str(tgt), capture_output=True, timeout=60, check=False)
-        subprocess.run(["php", str(artisan), "migrate", "--force"],
-                       cwd=str(tgt), capture_output=True, timeout=120, check=False)
-        subprocess.run(["php", str(artisan), "storage:link"],
-                       cwd=str(tgt), capture_output=True, timeout=30, check=False)
+        subprocess.run(
+            ["php", str(artisan), "key:generate", "--force"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        subprocess.run(
+            ["php", str(artisan), "migrate", "--force"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        subprocess.run(
+            ["php", str(artisan), "storage:link"],
+            cwd=str(tgt),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
 
     _set_permissions(tgt)
     _push(job_id, "Invoice Ninja installed ✓ — visit the site URL to complete setup")
@@ -1809,7 +2238,9 @@ def _install_prestashop(cfg: dict, job_id: str) -> dict:
     archive = _download_cached("prestashop", url, filename, job_id)
     tgt = _target_dir(cfg.get("install_path", "/"))
     _push(job_id, "Extracting PrestaShop…")
-    subprocess.run(["unzip", "-q", str(archive), "-d", str(tgt)], check=True, timeout=120)
+    subprocess.run(
+        ["unzip", "-q", str(archive), "-d", str(tgt)], check=True, timeout=120
+    )
     db_name, db_user, db_pass = cfg["db_name"], cfg["db_user"], cfg["db_pass"]
     _push(job_id, f"Creating database `{db_name}`…")
     ok, err = _create_db(db_name, db_user, db_pass)
@@ -1817,7 +2248,11 @@ def _install_prestashop(cfg: dict, job_id: str) -> dict:
         raise RuntimeError(f"DB creation failed: {err}")
     _set_permissions(tgt)
     _push(job_id, "PrestaShop extracted ✓ — complete the web installer to finish setup")
-    return {"url": f"https://{DOMAIN}", "admin_url": f"https://{DOMAIN}/admin/", "note": "Delete the /install directory after setup is complete."}
+    return {
+        "url": f"https://{DOMAIN}",
+        "admin_url": f"https://{DOMAIN}/admin/",
+        "note": "Delete the /install directory after setup is complete.",
+    }
 
 
 def _install_opencart(cfg: dict, job_id: str) -> dict:
@@ -1854,12 +2289,20 @@ def _install_woocommerce(cfg: dict, job_id: str) -> dict:
     # Download and install WooCommerce plugin
     _push(job_id, "Downloading WooCommerce plugin…")
     woo_url = "https://downloads.wordpress.org/plugin/woocommerce.8.7.0.zip"
-    woo_archive = _download_cached("woocommerce-plugin", woo_url, "woocommerce-plugin.zip", job_id)
+    woo_archive = _download_cached(
+        "woocommerce-plugin", woo_url, "woocommerce-plugin.zip", job_id
+    )
     plugins_dir = tgt / "wp-content" / "plugins"
     plugins_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["unzip", "-q", str(woo_archive), "-d", str(plugins_dir)], check=True, timeout=60)
+    subprocess.run(
+        ["unzip", "-q", str(woo_archive), "-d", str(plugins_dir)],
+        check=True,
+        timeout=60,
+    )
     _push(job_id, "WooCommerce plugin installed ✓ — activate it in WordPress admin")
-    result["note"] = "Go to Plugins in WordPress admin and activate WooCommerce to complete setup."
+    result["note"] = (
+        "Go to Plugins in WordPress admin and activate WooCommerce to complete setup."
+    )
     return result
 
 
@@ -1936,7 +2379,10 @@ def _install_jellyfin(cfg: dict, job_id: str) -> dict:
     if jellyfin_bin.exists():
         jellyfin_bin.chmod(0o755)
     _push(job_id, "Jellyfin installed ✓ — runs on port 8096")
-    return {"url": f"https://{DOMAIN}:8096", "note": "Start with: /var/customer/private/jellyfin/jellyfin"}
+    return {
+        "url": f"https://{DOMAIN}:8096",
+        "note": "Start with: /var/customer/private/jellyfin/jellyfin",
+    }
 
 
 def _install_moodle(cfg: dict, job_id: str) -> dict:
@@ -1945,7 +2391,9 @@ def _install_moodle(cfg: dict, job_id: str) -> dict:
     tgt = _target_dir(cfg.get("install_path", "/"))
     _push(job_id, "Extracting Moodle…")
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120)
+        subprocess.run(
+            ["tar", "-xzf", str(archive), "-C", tmp], check=True, timeout=120
+        )
         src_candidates = [d for d in Path(tmp).iterdir() if d.is_dir()]
         src = src_candidates[0] if src_candidates else Path(tmp)
         for item in src.iterdir():
@@ -1961,7 +2409,9 @@ def _install_moodle(cfg: dict, job_id: str) -> dict:
     moodle_data = Path("/var/customer/private/moodledata")
     moodle_data.mkdir(parents=True, exist_ok=True)
     _set_permissions(tgt)
-    subprocess.run(["chown", "-R", "www-data:www-data", str(moodle_data)], timeout=10, check=False)
+    subprocess.run(
+        ["chown", "-R", "www-data:www-data", str(moodle_data)], timeout=10, check=False
+    )
     _push(job_id, "Moodle extracted ✓ — visit the site to complete the installer")
     return {"url": f"https://{DOMAIN}"}
 
@@ -1997,8 +2447,18 @@ def _install_monica(cfg: dict, job_id: str) -> dict:
     _push(job_id, "Running Monica migrations…")
     php = shutil.which("php")
     if php:
-        subprocess.run([php, str(tgt / "artisan"), "migrate", "--force"], cwd=str(tgt), timeout=120, check=False)
-        subprocess.run([php, str(tgt / "artisan"), "storage:link"], cwd=str(tgt), timeout=30, check=False)
+        subprocess.run(
+            [php, str(tgt / "artisan"), "migrate", "--force"],
+            cwd=str(tgt),
+            timeout=120,
+            check=False,
+        )
+        subprocess.run(
+            [php, str(tgt / "artisan"), "storage:link"],
+            cwd=str(tgt),
+            timeout=30,
+            check=False,
+        )
     return {"url": f"https://{DOMAIN}"}
 
 
@@ -2021,16 +2481,25 @@ def _install_yourls(cfg: dict, job_id: str) -> dict:
     if not ok:
         raise RuntimeError(f"DB creation failed: {err}")
     cfg_sample = tgt / "user" / "config-sample.php"
-    cfg_dest   = tgt / "user" / "config.php"
+    cfg_dest = tgt / "user" / "config.php"
     if cfg_sample.exists():
         content = cfg_sample.read_text()
         for old, new in [
             ("'YOURLS_DB_USER', 'your db user name'", f"'YOURLS_DB_USER', '{db_user}'"),
-            ("'YOURLS_DB_PASS', 'your db password'",  f"'YOURLS_DB_PASS', '{db_pass}'"),
-            ("'YOURLS_DB_NAME', 'yourls'",             f"'YOURLS_DB_NAME', '{db_name}'"),
-            ("'YOURLS_SITE', 'http://your-own-domain-here.com'", f"'YOURLS_SITE', 'https://{DOMAIN}'"),
-            ("'YOURLS_USER', 'username'",              f"'YOURLS_USER', '{cfg.get('admin_user','admin')}'"),
-            ("'YOURLS_PASS', 'password'",              f"'YOURLS_PASS', '{cfg.get('admin_pass',_rand_str(16))}'"),
+            ("'YOURLS_DB_PASS', 'your db password'", f"'YOURLS_DB_PASS', '{db_pass}'"),
+            ("'YOURLS_DB_NAME', 'yourls'", f"'YOURLS_DB_NAME', '{db_name}'"),
+            (
+                "'YOURLS_SITE', 'http://your-own-domain-here.com'",
+                f"'YOURLS_SITE', 'https://{DOMAIN}'",
+            ),
+            (
+                "'YOURLS_USER', 'username'",
+                f"'YOURLS_USER', '{cfg.get('admin_user', 'admin')}'",
+            ),
+            (
+                "'YOURLS_PASS', 'password'",
+                f"'YOURLS_PASS', '{cfg.get('admin_pass', _rand_str(16))}'",
+            ),
         ]:
             content = content.replace(old, new)
         cfg_dest.write_text(content)
@@ -2057,19 +2526,32 @@ def _install_grafana(cfg: dict, job_id: str) -> dict:
     if grafana_bin.exists():
         grafana_bin.chmod(0o755)
     _push(job_id, "Grafana installed ✓ — runs on port 3000")
-    return {"url": f"http://{DOMAIN}:3000", "note": "Start with: /var/customer/private/grafana/bin/grafana server --homepath /var/customer/private/grafana"}
+    return {
+        "url": f"http://{DOMAIN}:3000",
+        "note": "Start with: /var/customer/private/grafana/bin/grafana server --homepath /var/customer/private/grafana",
+    }
 
 
 def _install_netdata(cfg: dict, job_id: str) -> dict:
     _push(job_id, "Installing Netdata via kickstart script…")
     r = subprocess.run(
-        ["bash", "-c", "curl -Ss https://get.netdata.cloud/kickstart.sh | bash /dev/stdin --non-interactive --dont-start-it --disable-cloud"],
-        capture_output=True, text=True, timeout=300, check=False,
+        [
+            "bash",
+            "-c",
+            "curl -Ss https://get.netdata.cloud/kickstart.sh | bash /dev/stdin --non-interactive --dont-start-it --disable-cloud",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     if r.returncode != 0:
         raise RuntimeError(f"Netdata install failed: {r.stderr[:500]}")
     _push(job_id, "Netdata installed ✓ — runs on port 19999")
-    return {"url": f"http://{DOMAIN}:19999", "note": "Start with: systemctl start netdata"}
+    return {
+        "url": f"http://{DOMAIN}:19999",
+        "note": "Start with: systemctl start netdata",
+    }
 
 
 def _install_zabbix(cfg: dict, job_id: str) -> dict:
@@ -2079,11 +2561,24 @@ def _install_zabbix(cfg: dict, job_id: str) -> dict:
     if not ok:
         raise RuntimeError(f"DB creation failed: {err}")
     _push(job_id, "Installing Zabbix via apt…")
-    subprocess.run(["bash", "-c",
-        "wget -q https://repo.zabbix.com/zabbix/6.4/debian/pool/main/z/zabbix-release/zabbix-release_6.4-1+debian12_all.deb -O /tmp/zabbix.deb && dpkg -i /tmp/zabbix.deb && apt-get update -q && apt-get install -y -q zabbix-server-mysql zabbix-frontend-php zabbix-apache-conf zabbix-sql-scripts"
-    ], capture_output=True, timeout=300, check=False)
-    _push(job_id, "Zabbix installed ✓ — configure /etc/zabbix/zabbix_server.conf and start services")
-    return {"url": f"https://{DOMAIN}/zabbix", "note": f"DB: {db_name}, user: {db_user}"}
+    subprocess.run(
+        [
+            "bash",
+            "-c",
+            "wget -q https://repo.zabbix.com/zabbix/6.4/debian/pool/main/z/zabbix-release/zabbix-release_6.4-1+debian12_all.deb -O /tmp/zabbix.deb && dpkg -i /tmp/zabbix.deb && apt-get update -q && apt-get install -y -q zabbix-server-mysql zabbix-frontend-php zabbix-apache-conf zabbix-sql-scripts",
+        ],
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
+    _push(
+        job_id,
+        "Zabbix installed ✓ — configure /etc/zabbix/zabbix_server.conf and start services",
+    )
+    return {
+        "url": f"https://{DOMAIN}/zabbix",
+        "note": f"DB: {db_name}, user: {db_user}",
+    }
 
 
 def _install_paperless(cfg: dict, job_id: str) -> dict:
@@ -2092,7 +2587,10 @@ def _install_paperless(cfg: dict, job_id: str) -> dict:
     install_dir.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(
         ["pip3", "install", "--quiet", "paperless-ngx"],
-        capture_output=True, text=True, timeout=300, check=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
     )
     if r.returncode != 0:
         _push(job_id, f"pip install failed, trying alternative…")
@@ -2113,36 +2611,39 @@ def _install_paperless(cfg: dict, job_id: str) -> dict:
     )
     (install_dir / ".env").write_text(env_content)
     _push(job_id, "Paperless-ngx configured ✓")
-    return {"url": f"https://{DOMAIN}", "note": "Run: python manage.py migrate && python manage.py createsuperuser"}
+    return {
+        "url": f"https://{DOMAIN}",
+        "note": "Run: python manage.py migrate && python manage.py createsuperuser",
+    }
 
 
 _INSTALLERS = {
-    "wordpress":  _install_wordpress,
-    "joomla":     _install_joomla,
-    "drupal":     _install_drupal,
-    "grav":       _install_grav,
-    "roundcube":  _install_roundcube,
+    "wordpress": _install_wordpress,
+    "joomla": _install_joomla,
+    "drupal": _install_drupal,
+    "grav": _install_grav,
+    "roundcube": _install_roundcube,
     "snappymail": _install_snappymail,
     "phpmyadmin": _install_phpmyadmin,
-    "adminer":    _install_adminer,
-    "ghost":        _install_ghost,
-    "october":      _install_october,
-    "concrete":     _install_concrete,
-    "typo3":        _install_typo3,
-    "strapi":       _install_strapi,
-    "matomo":       _install_matomo,
-    "umami":        _install_umami,
-    "freshrss":     _install_freshrss,
-    "nextcloud":    _install_nextcloud,
-    "bookstack":    _install_bookstack,
-    "wikijs":       _install_wikijs,
-    "gitea":        _install_gitea,
-    "codeserver":   _install_codeserver,
-    "n8n":          _install_n8n,
-    "nodered":      _install_nodered,
-    "filebrowser":  _install_filebrowser,
-    "uptime":       _install_uptime,
-    "vaultwarden":  _install_vaultwarden,
+    "adminer": _install_adminer,
+    "ghost": _install_ghost,
+    "october": _install_october,
+    "concrete": _install_concrete,
+    "typo3": _install_typo3,
+    "strapi": _install_strapi,
+    "matomo": _install_matomo,
+    "umami": _install_umami,
+    "freshrss": _install_freshrss,
+    "nextcloud": _install_nextcloud,
+    "bookstack": _install_bookstack,
+    "wikijs": _install_wikijs,
+    "gitea": _install_gitea,
+    "codeserver": _install_codeserver,
+    "n8n": _install_n8n,
+    "nodered": _install_nodered,
+    "filebrowser": _install_filebrowser,
+    "uptime": _install_uptime,
+    "vaultwarden": _install_vaultwarden,
     "invoiceninja": _install_invoiceninja,
 }
 
@@ -2161,6 +2662,7 @@ def _run_install(job_id: str, app_id: str, cfg: dict):
 
 
 # ── Install API ───────────────────────────────────────────────────────────────
+
 
 @app.get("/install/apps")
 def install_list_apps():
@@ -2182,9 +2684,9 @@ def install_list_installed():
 @app.post("/install")
 def install_app():
     _verify_token()
-    body   = request.json or {}
+    body = request.json or {}
     app_id = body.get("app_id", "")
-    cfg    = body.get("config", {})
+    cfg = body.get("config", {})
 
     if app_id not in _INSTALLERS:
         abort(400)
@@ -2196,7 +2698,9 @@ def install_app():
         "error": None,
         "result": None,
     }
-    threading.Thread(target=_run_install, args=(job_id, app_id, cfg), daemon=True).start()
+    threading.Thread(
+        target=_run_install, args=(job_id, app_id, cfg), daemon=True
+    ).start()
     return jsonify({"job_id": job_id})
 
 
@@ -2218,9 +2722,9 @@ def install_job_status(job_id):
 # once and stored nowhere accessible to the customer (only root can read it
 # until they download it).
 
-SFTP_USER       = f"sftp_{re.sub(r'[^a-z0-9]', '_', DOMAIN.lower())[:24]}"
-SFTP_KEY_DIR    = DB_DIR / "sftp"
-SFTP_INFO_FILE  = SFTP_KEY_DIR / "info.json"
+SFTP_USER = f"sftp_{re.sub(r'[^a-z0-9]', '_', DOMAIN.lower())[:24]}"
+SFTP_KEY_DIR = DB_DIR / "sftp"
+SFTP_INFO_FILE = SFTP_KEY_DIR / "info.json"
 
 
 def _sftp_user_exists() -> bool:
@@ -2238,7 +2742,7 @@ def sftp_create():
     SFTP_KEY_DIR.mkdir(parents=True, exist_ok=True)
 
     priv_key = SFTP_KEY_DIR / "id_ed25519"
-    pub_key  = SFTP_KEY_DIR / "id_ed25519.pub"
+    pub_key = SFTP_KEY_DIR / "id_ed25519.pub"
 
     # Remove old keys if rotating
     priv_key.unlink(missing_ok=True)
@@ -2246,8 +2750,19 @@ def sftp_create():
 
     # Generate Ed25519 key pair (no passphrase — panel manages access)
     subprocess.run(
-        ["ssh-keygen", "-t", "ed25519", "-N", "", "-C", f"sftp@{DOMAIN}", "-f", str(priv_key)],
-        check=True, timeout=15,
+        [
+            "ssh-keygen",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            f"sftp@{DOMAIN}",
+            "-f",
+            str(priv_key),
+        ],
+        check=True,
+        timeout=15,
     )
     priv_key.chmod(0o600)
     pub_key.chmod(0o644)
@@ -2255,9 +2770,17 @@ def sftp_create():
     # Create OS user if absent, locked, no shell
     if not _sftp_user_exists():
         subprocess.run(
-            ["useradd", "-M", "-s", "/usr/lib/openssh/sftp-server",
-             "-d", str(PUBLIC_ROOT), SFTP_USER],
-            check=True, timeout=10,
+            [
+                "useradd",
+                "-M",
+                "-s",
+                "/usr/lib/openssh/sftp-server",
+                "-d",
+                str(PUBLIC_ROOT),
+                SFTP_USER,
+            ],
+            check=True,
+            timeout=10,
         )
         subprocess.run(["passwd", "-l", SFTP_USER], check=True, timeout=5)
 
@@ -2265,7 +2788,9 @@ def sftp_create():
     auth_keys_dir = Path(f"/home/{SFTP_USER}/.ssh")
     auth_keys_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(str(pub_key), str(auth_keys_dir / "authorized_keys"))
-    subprocess.run(["chown", "-R", f"{SFTP_USER}:{SFTP_USER}", str(auth_keys_dir)], check=True)
+    subprocess.run(
+        ["chown", "-R", f"{SFTP_USER}:{SFTP_USER}", str(auth_keys_dir)], check=True
+    )
     subprocess.run(["chmod", "700", str(auth_keys_dir)], check=True)
     subprocess.run(["chmod", "600", str(auth_keys_dir / "authorized_keys")], check=True)
 
@@ -2278,20 +2803,22 @@ def sftp_create():
     ext_port = ssh_port_file.read_text().strip() if ssh_port_file.exists() else "22"
 
     info = {
-        "user":     SFTP_USER,
-        "host":     DOMAIN,
-        "port":     ext_port,
+        "user": SFTP_USER,
+        "host": DOMAIN,
+        "port": ext_port,
         "key_type": "ed25519",
-        "webroot":  str(PUBLIC_ROOT),
-        "created":  int(time.time()),
+        "webroot": str(PUBLIC_ROOT),
+        "created": int(time.time()),
     }
     SFTP_INFO_FILE.write_text(json.dumps(info))
 
-    return jsonify({
-        "ok":          True,
-        "private_key": priv_key.read_text(),  # returned once — customer must save it
-        "info":        info,
-    })
+    return jsonify(
+        {
+            "ok": True,
+            "private_key": priv_key.read_text(),  # returned once — customer must save it
+            "info": info,
+        }
+    )
 
 
 @app.get("/sftp/info")
@@ -2310,7 +2837,11 @@ def sftp_revoke():
     _verify_token()
     if _sftp_user_exists():
         subprocess.run(["userdel", "-r", SFTP_USER], check=False, timeout=10)
-    for f in [SFTP_KEY_DIR / "id_ed25519", SFTP_KEY_DIR / "id_ed25519.pub", SFTP_INFO_FILE]:
+    for f in [
+        SFTP_KEY_DIR / "id_ed25519",
+        SFTP_KEY_DIR / "id_ed25519.pub",
+        SFTP_INFO_FILE,
+    ]:
         f.unlink(missing_ok=True)
     return jsonify({"ok": True})
 
@@ -2318,9 +2849,12 @@ def sftp_revoke():
 # ── SSH key helpers (shared by webuser and admin endpoints) ───────────────────
 
 _VALID_KEY_TYPES = {
-    "ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256",
-    "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
-    "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com",
+    "ssh-ed25519",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "sk-ssh-ed25519@openssh.com",
+    "sk-ecdsa-sha2-nistp256@openssh.com",
 }
 
 
@@ -2332,7 +2866,7 @@ def _validate_ssh_pubkey(key: str) -> bool:
 
 # ── Domain customer (webuser) SSH key management ─────────────────────────────
 
-WEBUSER_SSH_DIR   = Path("/home/webuser/.ssh")
+WEBUSER_SSH_DIR = Path("/home/webuser/.ssh")
 WEBUSER_AUTH_KEYS = WEBUSER_SSH_DIR / "authorized_keys"
 
 
@@ -2375,7 +2909,7 @@ def webuser_ssh_key_revoke():
 
 # ── Superadmin SSH key injection ──────────────────────────────────────────────
 
-ADMIN_SSH_DIR   = Path("/home/gnukontrolr-admin/.ssh")
+ADMIN_SSH_DIR = Path("/home/gnukontrolr-admin/.ssh")
 ADMIN_AUTH_KEYS = ADMIN_SSH_DIR / "authorized_keys"
 
 
@@ -2433,8 +2967,8 @@ SITE_BACKUP_MAX = 10
 def _db_credentials() -> tuple[str, str, str]:
     """Return (db_name, user, password) from the container's env file."""
     env_file = ENV_DIR / "site.env"
-    db_name  = DOMAIN.replace(".", "_").replace("-", "_")
-    user     = "site_" + db_name
+    db_name = DOMAIN.replace(".", "_").replace("-", "_")
+    user = "site_" + db_name
     password = ""
     if env_file.exists():
         for line in env_file.read_text().splitlines():
@@ -2454,11 +2988,13 @@ def site_backup_list():
     backups = []
     for f in sorted(BACKUPS_DIR.glob("site-backup-*.tar.gz"), reverse=True):
         stat = f.stat()
-        backups.append({
-            "filename": f.name,
-            "size":     stat.st_size,
-            "created":  int(stat.st_mtime),
-        })
+        backups.append(
+            {
+                "filename": f.name,
+                "size": stat.st_size,
+                "created": int(stat.st_mtime),
+            }
+        )
     return jsonify({"backups": backups})
 
 
@@ -2477,17 +3013,17 @@ def site_backup_create():
 
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
 
-    ts       = int(time.time())
+    ts = int(time.time())
     filename = f"site-backup-{backup_type}-{ts}.tar.gz"
-    dest     = BACKUPS_DIR / filename
+    dest = BACKUPS_DIR / filename
 
-    include_files  = backup_type in ("website", "files", "full")
-    include_db     = backup_type in ("website", "db", "full")
+    include_files = backup_type in ("website", "files", "full")
+    include_db = backup_type in ("website", "db", "full")
     include_config = backup_type == "full"
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
-        parts    = []
+        parts = []
 
         if include_files and PUBLIC_ROOT.exists():
             parts.append(("files", str(PUBLIC_ROOT)))
@@ -2497,14 +3033,18 @@ def site_backup_create():
 
         if include_db:
             db_name, db_user, db_pass = _db_credentials()
-            if not re.match(r"^[a-zA-Z0-9_.-]+$", db_name) or not re.match(r"^[a-zA-Z0-9_.-]+$", db_user):
+            if not re.match(r"^[a-zA-Z0-9_.-]+$", db_name) or not re.match(
+                r"^[a-zA-Z0-9_.-]+$", db_user
+            ):
                 abort(400)
             dump_file = tmp_path / "database.sql"
             env = os.environ.copy()
             env["MYSQL_PWD"] = db_pass
             result = subprocess.run(
                 ["mysqldump", "-u", db_user, db_name],
-                capture_output=True, env=env, timeout=120,
+                capture_output=True,
+                env=env,
+                timeout=120,
             )
             if result.returncode == 0:
                 dump_file.write_bytes(result.stdout)
@@ -2516,7 +3056,10 @@ def site_backup_create():
         dest_resolved = dest.resolve()
         dest_resolved_str = str(dest_resolved)
         base_backup_dir_str = str(BACKUPS_DIR.resolve())
-        if not (dest_resolved_str == base_backup_dir_str or dest_resolved_str.startswith(base_backup_dir_str + "/")):
+        if not (
+            dest_resolved_str == base_backup_dir_str
+            or dest_resolved_str.startswith(base_backup_dir_str + "/")
+        ):
             abort(400)
         cmd = ["tar", "-czf", str(dest_resolved)]
         for label, path_str in parts:
@@ -2525,7 +3068,9 @@ def site_backup_create():
             allowed = False
             for parent_dir in (PUBLIC_ROOT, SECURE_ROOT, tmp_path):
                 try:
-                    if os.path.commonpath([str(parent_dir.resolve()), p_str]) == str(parent_dir.resolve()):
+                    if os.path.commonpath([str(parent_dir.resolve()), p_str]) == str(
+                        parent_dir.resolve()
+                    ):
                         allowed = True
                         break
                 except ValueError:
@@ -2536,7 +3081,9 @@ def site_backup_create():
         subprocess.run(cmd, check=True, timeout=300)
 
     # Prune old backups
-    all_backups = sorted(BACKUPS_DIR.glob("site-backup-*.tar.gz"), key=lambda f: f.stat().st_mtime)
+    all_backups = sorted(
+        BACKUPS_DIR.glob("site-backup-*.tar.gz"), key=lambda f: f.stat().st_mtime
+    )
     while len(all_backups) > SITE_BACKUP_MAX:
         all_backups.pop(0).unlink(missing_ok=True)
 
@@ -2548,7 +3095,7 @@ def site_backup_create():
 def site_backup_delete(filename: str):
     _verify_token()
     # Sanitise — only allow safe filenames
-    if not re.match(r'^site-backup-[\w\-]+\.tar\.gz$', filename):
+    if not re.match(r"^site-backup-[\w\-]+\.tar\.gz$", filename):
         abort(400)
     f = BACKUPS_DIR / filename
     if f.exists():
@@ -2559,14 +3106,16 @@ def site_backup_delete(filename: str):
 @app.get("/site-backup/download/<filename>")
 def site_backup_download(filename: str):
     _verify_token()
-    if not re.match(r'^site-backup-[\w\-]+\.tar\.gz$', filename):
+    if not re.match(r"^site-backup-[\w\-]+\.tar\.gz$", filename):
         abort(400)
     f = BACKUPS_DIR / filename
     if not f.exists():
         abort(404)
     from flask import send_file
-    return send_file(str(f), as_attachment=True, download_name=filename,
-                     mimetype="application/gzip")
+
+    return send_file(
+        str(f), as_attachment=True, download_name=filename, mimetype="application/gzip"
+    )
 
 
 # ── Security Scanner ──────────────────────────────────────────────────────────
@@ -2579,7 +3128,7 @@ QUARANTINE_DIR = Path("/var/customer/quarantine")
 QUARANTINE_DIR.mkdir(parents=True, exist_ok=True)
 
 _AREA_PATHS_MAP = {
-    "public":  Path("/var/www/html"),
+    "public": Path("/var/www/html"),
     "uploads": Path("/var/customer/uploads"),
     "private": Path("/var/customer/private"),
 }
@@ -2600,9 +3149,17 @@ def scanner_scan():
 
     try:
         result = subprocess.run(
-            ["clamscan", "--recursive", "--infected", "--no-summary",
-             "--stdout", str(scan_path)],
-            capture_output=True, text=True, timeout=180,
+            [
+                "clamscan",
+                "--recursive",
+                "--infected",
+                "--no-summary",
+                "--stdout",
+                str(scan_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
         )
     except FileNotFoundError:
         return jsonify({"error": "ClamAV (clamscan) not installed in container"}), 503
@@ -2622,14 +3179,20 @@ def scanner_scan():
                 filepath = parts[0].strip()
                 if not re.match(r"^[\w\-./ ]+$", filepath):
                     filepath = "Invalid file name"
-                threat = parts[1].replace("FOUND", "").strip() if len(parts) > 1 else "Unknown"
+                threat = (
+                    parts[1].replace("FOUND", "").strip()
+                    if len(parts) > 1
+                    else "Unknown"
+                )
                 if not re.match(r"^[\w\-./ ]+$", threat):
                     threat = "Unknown"
-                results.append({
-                    "file": filepath,
-                    "threat": threat,
-                    "area": area,
-                })
+                results.append(
+                    {
+                        "file": filepath,
+                        "threat": threat,
+                        "area": area,
+                    }
+                )
             elif ": OK" in line:
                 filepath = line.split(":")[0].strip()
                 if not re.match(r"^[\w\-./ ]+$", filepath):
@@ -2667,11 +3230,15 @@ def scanner_quarantine():
         return jsonify({"error": "File not found"}), 404
 
     QUARANTINE_DIR.mkdir(parents=True, exist_ok=True)
-    safe_rel = _safe_name(rel_path.replace('/', '__'))
-    dest = (QUARANTINE_DIR / f"{area}__{safe_rel}_{int(time.time())}").resolve()  # codeql[py/path-injection]
+    safe_rel = _safe_name(rel_path.replace("/", "__"))
+    dest = (
+        QUARANTINE_DIR / f"{area}__{safe_rel}_{int(time.time())}"
+    ).resolve()  # codeql[py/path-injection]
     dest_str = str(dest)
     quarantine_dir_str = str(QUARANTINE_DIR.resolve())
-    if not (dest_str == quarantine_dir_str or dest_str.startswith(quarantine_dir_str + "/")):
+    if not (
+        dest_str == quarantine_dir_str or dest_str.startswith(quarantine_dir_str + "/")
+    ):
         return jsonify({"error": "Path traversal detected"}), 400
     shutil.move(str(src), str(dest))  # codeql[py/path-injection]
     log.warning("QUARANTINE: moved %s → %s", src, dest)
@@ -2680,13 +3247,15 @@ def scanner_quarantine():
 
 if __name__ == "__main__":
     if not API_TOKEN:
-        log.error("FATAL: CONTAINER_API_TOKEN must be set in production. Refusing to start without token.")
+        log.error(
+            "FATAL: CONTAINER_API_TOKEN must be set in production. Refusing to start without token."
+        )
         # Still start in dev — but print loud warning
     log.info("Container API starting for domain: %s", DOMAIN)
 
     # Load TLS cert if available — encrypts all panel ↔ container-API traffic
     cert = Path("/var/db/api_cert.pem")
-    key  = Path("/var/db/api_key.pem")
+    key = Path("/var/db/api_key.pem")
     if cert.exists() and key.exists():
         log.info("TLS enabled: using %s", cert)
         ssl_ctx = (str(cert), str(key))
@@ -2694,5 +3263,6 @@ if __name__ == "__main__":
         log.warning("TLS cert not found — running unencrypted (dev mode only)")
         ssl_ctx = None
 
-    app.run(host=LISTEN_HOST, port=9000, debug=False, threaded=True,
-            ssl_context=ssl_ctx)
+    app.run(
+        host=LISTEN_HOST, port=9000, debug=False, threaded=True, ssl_context=ssl_ctx
+    )

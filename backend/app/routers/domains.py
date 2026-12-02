@@ -1,4 +1,5 @@
 """Domain management endpoints."""
+
 import asyncio
 import logging
 import os
@@ -12,8 +13,8 @@ from datetime import datetime, timezone
 
 # Valid RFC-1123 hostname pattern — no path traversal, no shell metacharacters
 _VALID_DOMAIN_RE = _re.compile(
-    r'^(?!-)[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?'
-    r'(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$'
+    r"^(?!-)[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?"
+    r"(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
 _VALID_PHP_VERSIONS = {"8.1", "8.2", "8.3", "8.4"}
 
@@ -47,7 +48,9 @@ class DomainUpdate(BaseModel):
     doc_root: Optional[str] = None
 
 
-def _domain_services(domain: Domain, ssh_ports: set[str], running_names: set[str]) -> dict:
+def _domain_services(
+    domain: Domain, ssh_ports: set[str], running_names: set[str]
+) -> dict:
     """Return per-service status: 'ok' | 'warn' | None (hidden).
 
     Rules
@@ -65,22 +68,32 @@ def _domain_services(domain: Domain, ssh_ports: set[str], running_names: set[str
     POP3       same as SMTP
     """
     active = domain.status == DomainStatus.active
-    has_mail = domain.domain_type in (DomainType.main, DomainType.addon, DomainType.parked)
+    has_mail = domain.domain_type in (
+        DomainType.main,
+        DomainType.addon,
+        DomainType.parked,
+    )
     container_name = "site_" + domain.name.replace(".", "_").replace("-", "_")
 
     return {
-        "ssl":   "ok"   if domain.ssl_enabled else ("warn" if active else None),
-        "ssh":   "ok"   if domain.name in ssh_ports else ("warn" if active else None),
-        "web":   "ok"   if container_name in running_names else ("warn" if active else None),
-        "dns":   "ok"   if active else ("warn" if domain.status == DomainStatus.pending else None),
-        "smtp":  ("ok"  if active else "warn") if has_mail else None,
-        "imap":  ("ok"  if active else "warn") if has_mail else None,
-        "pop3":  ("ok"  if active else "warn") if has_mail else None,
+        "ssl": "ok" if domain.ssl_enabled else ("warn" if active else None),
+        "ssh": "ok" if domain.name in ssh_ports else ("warn" if active else None),
+        "web": "ok"
+        if container_name in running_names
+        else ("warn" if active else None),
+        "dns": "ok"
+        if active
+        else ("warn" if domain.status == DomainStatus.pending else None),
+        "smtp": ("ok" if active else "warn") if has_mail else None,
+        "imap": ("ok" if active else "warn") if has_mail else None,
+        "pop3": ("ok" if active else "warn") if has_mail else None,
     }
 
 
 @router.get("/")
-async def list_domains(db: AsyncSession = Depends(get_db), current: User = Depends(get_current_user)):
+async def list_domains(
+    db: AsyncSession = Depends(get_db), current: User = Depends(get_current_user)
+):
     if current.role in (Role.superadmin, Role.admin):
         result = await db.execute(select(Domain).order_by(Domain.id))
     else:
@@ -88,26 +101,37 @@ async def list_domains(db: AsyncSession = Depends(get_db), current: User = Depen
     domains = result.scalars().all()
 
     # Bulk-fetch SSH port assignments so we don't do N queries
-    port_rows = await db.execute(select(ContainerPort).where(ContainerPort.service == "ssh"))
+    port_rows = await db.execute(
+        select(ContainerPort).where(ContainerPort.service == "ssh")
+    )
     ssh_ports: set[str] = {r.domain for r in port_rows.scalars().all()}
 
     # Check which site containers are currently running (non-blocking, best-effort)
     running_names: set[str] = set()
     try:
         from app.docker_client import list_containers as _list_containers
+
         containers = await _list_containers(all=False)
-        running_names = {c.get("Names", [""])[0].lstrip("/") for c in containers if c.get("Names")}
+        running_names = {
+            c.get("Names", [""])[0].lstrip("/") for c in containers if c.get("Names")
+        }
     except Exception:
         pass
 
     return [
         {
-            "id": d.id, "name": d.name, "owner_id": d.owner_id,
-            "domain_type": d.domain_type, "status": d.status,
-            "ssl_enabled": d.ssl_enabled, "ssl_expires": d.ssl_expires,
-            "php_version": d.php_version, "doc_root": d.doc_root,
-            "redirect_to": d.redirect_to, "acme_email": d.acme_email,
-            "is_master": getattr(d, 'is_master', False) or False,
+            "id": d.id,
+            "name": d.name,
+            "owner_id": d.owner_id,
+            "domain_type": d.domain_type,
+            "status": d.status,
+            "ssl_enabled": d.ssl_enabled,
+            "ssl_expires": d.ssl_expires,
+            "php_version": d.php_version,
+            "doc_root": d.doc_root,
+            "redirect_to": d.redirect_to,
+            "acme_email": d.acme_email,
+            "is_master": getattr(d, "is_master", False) or False,
             "created_at": d.created_at,
             "services": _domain_services(d, ssh_ports, running_names),
         }
@@ -116,12 +140,20 @@ async def list_domains(db: AsyncSession = Depends(get_db), current: User = Depen
 
 
 @router.post("/", status_code=201)
-async def create_domain(body: DomainCreate, db: AsyncSession = Depends(get_db), current: User = Depends(get_current_user)):
+async def create_domain(
+    body: DomainCreate,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_current_user),
+):
     # Validate domain name format
     if not _VALID_DOMAIN_RE.match(body.name) or len(body.name) > 253:
-        raise HTTPException(400, "Invalid domain name: must be a valid RFC-1123 hostname")
+        raise HTTPException(
+            400, "Invalid domain name: must be a valid RFC-1123 hostname"
+        )
     if body.php_version not in _VALID_PHP_VERSIONS:
-        raise HTTPException(400, f"Invalid PHP version. Allowed: {sorted(_VALID_PHP_VERSIONS)}")
+        raise HTTPException(
+            400, f"Invalid PHP version. Allowed: {sorted(_VALID_PHP_VERSIONS)}"
+        )
     # Check quota
     result = await db.execute(select(Domain).where(Domain.owner_id == current.id))
     owned = len(result.scalars().all())
@@ -132,6 +164,7 @@ async def create_domain(body: DomainCreate, db: AsyncSession = Depends(get_db), 
     if existing.scalar_one_or_none():
         raise HTTPException(409, "Domain already exists")
     from datetime import timedelta
+
     domain = Domain(
         name=body.name,
         owner_id=current.id,
@@ -139,9 +172,10 @@ async def create_domain(body: DomainCreate, db: AsyncSession = Depends(get_db), 
         doc_root=body.doc_root or f"/var/www/{body.name}/public_html",
         php_version=body.php_version,
         redirect_to=body.redirect_to,
-        acme_email=current.email,   # LE contact = domain owner's email
-        ssl_enabled=True,           # Auto-enable SSL — container labels + Traefik handle cert provisioning
-        ssl_expires=datetime.now(timezone.utc) + timedelta(days=90),  # Traefik LE certs are valid 90 days
+        acme_email=current.email,  # LE contact = domain owner's email
+        ssl_enabled=True,  # Auto-enable SSL — container labels + Traefik handle cert provisioning
+        ssl_expires=datetime.now(timezone.utc)
+        + timedelta(days=90),  # Traefik LE certs are valid 90 days
     )
     db.add(domain)
     await db.commit()
@@ -156,21 +190,27 @@ async def create_domain(body: DomainCreate, db: AsyncSession = Depends(get_db), 
     # Auto-create the site container in the background (non-blocking).
     # These tasks create their own DB sessions — never pass the request's db.
     asyncio.create_task(_localdns_sync_bg())
-    asyncio.create_task(_create_container_for_domain(domain.name, domain.php_version or "8.2", owner_email=current.email))
+    asyncio.create_task(
+        _create_container_for_domain(
+            domain.name, domain.php_version or "8.2", owner_email=current.email
+        )
+    )
 
-    asyncio.create_task(notify_push(
-        db,
-        type    = "domain_created",
-        title   = f"New domain: {domain.name}",
-        message = f"Domain '{domain.name}' was created by {current.username}.",
-        details = {
-            "Domain":   domain.name,
-            "Type":     body.domain_type,
-            "PHP":      domain.php_version or "8.2",
-            "Owner":    current.username,
-            "Owner email": current.email,
-        },
-    ))
+    asyncio.create_task(
+        notify_push(
+            db,
+            type="domain_created",
+            title=f"New domain: {domain.name}",
+            message=f"Domain '{domain.name}' was created by {current.username}.",
+            details={
+                "Domain": domain.name,
+                "Type": body.domain_type,
+                "PHP": domain.php_version or "8.2",
+                "Owner": current.username,
+                "Owner email": current.email,
+            },
+        )
+    )
 
     return {"id": domain.id, "name": domain.name, "status": domain.status}
 
@@ -189,6 +229,7 @@ def _write_traefik_resolver(domain_name: str, owner_email: str) -> None:
     File: {TRAEFIK_DYNAMIC_DIR}/acme_<domain_safe>.yml
     """
     import re
+
     if not owner_email or "@" not in owner_email:
         return
     if not re.match(r"^[a-zA-Z0-9.-]+$", domain_name):
@@ -220,9 +261,13 @@ def _write_traefik_resolver(domain_name: str, owner_email: str) -> None:
             return
         with open(path, "w") as f:
             f.write(config)
-        log.info("Traefik resolver config written for %s (%s)", domain_name, owner_email)
+        log.info(
+            "Traefik resolver config written for %s (%s)", domain_name, owner_email
+        )
     except Exception as exc:
-        log.warning("Could not write Traefik resolver config for %s: %s", domain_name, exc)
+        log.warning(
+            "Could not write Traefik resolver config for %s: %s", domain_name, exc
+        )
 
 
 def _write_placeholder(domain_name: str, path: str) -> None:
@@ -519,6 +564,7 @@ def _write_placeholder(domain_name: str, path: str) -> None:
             f.write(html)
         # Make writable by the panelapi user (uid 999)
         import stat as _stat
+
         os.chmod(path, 0o644)
     except Exception as exc:
         log.warning("Could not write placeholder index for %s: %s", domain_name, exc)
@@ -528,6 +574,7 @@ async def _setup_mysql_demo_db(db_name: str, db_user: str, db_pass: str) -> None
     """Set up MySQL demo database via Docker API exec."""
     from app.routers.docker_mgr import _MYSQL_PASSWORD
     from app.docker_client import exec_run
+
     sql = (
         f"CREATE DATABASE IF NOT EXISTS `{db_name}`; "
         f"CREATE USER IF NOT EXISTS '{db_user}'@'%' IDENTIFIED BY '{db_pass}'; "
@@ -553,30 +600,46 @@ async def _setup_mysql_demo_db(db_name: str, db_user: str, db_pass: str) -> None
         log.warning("Could not set up MySQL demo database for %s: %s", db_name, exc)
 
 
-async def _create_container_for_domain(domain_name: str, php_version: str, owner_email: str = "") -> None:
+async def _create_container_for_domain(
+    domain_name: str, php_version: str, owner_email: str = ""
+) -> None:
     """Background task: spin up a site container after domain creation.
 
     Creates its own DB session (never reuse the request's session in a task).
     Retries up to 5 times with exponential backoff on SQLite locking errors.
     """
     import asyncio
-    await asyncio.sleep(2.0)  # let the request handler's transaction commit fully + queue drain
+
+    await asyncio.sleep(
+        2.0
+    )  # let the request handler's transaction commit fully + queue drain
     from app.database import AsyncSessionLocal  # local import to avoid circular
+
     for _attempt in range(5):
-        async with AsyncSessionLocal() as db:  # fresh session, properly closed on scope exit
+        async with (
+            AsyncSessionLocal() as db
+        ):  # fresh session, properly closed on scope exit
             try:
                 # Import here to avoid circular imports
                 from app.routers.docker_mgr import (
-                    container_name, _allocate_port, _run,
-                    NETWORK_NAME, PHP_IMAGE_PREFIX, SUPPORTED_PHP, DEFAULT_PHP,
-                    _REDIS_URL, _MYSQL_PASSWORD,
-                    _inject_panel_ssh_key, APP_CACHE_HOST_DIR,
+                    container_name,
+                    _allocate_port,
+                    _run,
+                    NETWORK_NAME,
+                    PHP_IMAGE_PREFIX,
+                    SUPPORTED_PHP,
+                    DEFAULT_PHP,
+                    _REDIS_URL,
+                    _MYSQL_PASSWORD,
+                    _inject_panel_ssh_key,
+                    APP_CACHE_HOST_DIR,
                 )
                 from app.docker_client import create_container, start_container
                 from app.auth import get_user_password
-                name    = container_name(domain_name)
+
+                name = container_name(domain_name)
                 php_ver = php_version if php_version in SUPPORTED_PHP else DEFAULT_PHP
-                image   = f"{PHP_IMAGE_PREFIX}:{php_ver}"
+                image = f"{PHP_IMAGE_PREFIX}:{php_ver}"
                 db_safe = domain_name.replace(".", "_").replace("-", "_")
                 db_name = db_safe
                 db_user = db_safe[:16]
@@ -597,11 +660,15 @@ async def _create_container_for_domain(domain_name: str, php_version: str, owner
 
                 # H9: Generate per-domain container API token
                 import secrets as _secrets
+
                 domain_token = _secrets.token_urlsafe(32)
                 # Store token on the domain record
                 from app.models.domain import Domain as _Domain
                 from sqlalchemy import select as _select
-                _dom_result = await db.execute(_select(_Domain).where(_Domain.name == domain_name))
+
+                _dom_result = await db.execute(
+                    _select(_Domain).where(_Domain.name == domain_name)
+                )
                 _dom_row = _dom_result.scalar_one_or_none()
                 if _dom_row:
                     _dom_row.container_api_token = domain_token
@@ -656,20 +723,33 @@ async def _create_container_for_domain(domain_name: str, php_version: str, owner
                     },
                 )
                 await start_container(name)
-                log.info("Auto-created container %s (PHP %s) for domain %s", name, php_ver, domain_name)
+                log.info(
+                    "Auto-created container %s (PHP %s) for domain %s",
+                    name,
+                    php_ver,
+                    domain_name,
+                )
 
                 # Inject panel SSH key so the panel service can SSH into the container
                 ok = await _inject_panel_ssh_key(domain_name, token=domain_token)
                 if ok:
                     log.info("Panel SSH key injected into %s", name)
                 else:
-                    log.warning("Panel SSH key injection failed for %s (will need manual inject)", name)
+                    log.warning(
+                        "Panel SSH key injection failed for %s (will need manual inject)",
+                        name,
+                    )
             except Exception as exc:
                 err_str = str(exc)
                 if "database is locked" in err_str and _attempt < 4:
                     backoff = 1.5 ** (_attempt + 2)  # 3.4s, 5.1s, 7.6s, 11.4s
-                    log.warning("DB locked for %s (attempt %d/%d) — retrying in %.1fs...",
-                                domain_name, _attempt + 1, 5, backoff)
+                    log.warning(
+                        "DB locked for %s (attempt %d/%d) — retrying in %.1fs...",
+                        domain_name,
+                        _attempt + 1,
+                        5,
+                        backoff,
+                    )
                     await asyncio.sleep(backoff)
                     break  # restart the outer for loop with a fresh session
                 log.error("Auto-container creation error for %s: %s", domain_name, exc)
@@ -679,12 +759,20 @@ async def _create_container_for_domain(domain_name: str, php_version: str, owner
 
 
 @router.patch("/{domain_id}")
-async def update_domain(domain_id: int, body: DomainUpdate, db: AsyncSession = Depends(get_db), current: User = Depends(get_current_user)):
+async def update_domain(
+    domain_id: int,
+    body: DomainUpdate,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_current_user),
+):
     result = await db.execute(select(Domain).where(Domain.id == domain_id))
     domain = result.scalar_one_or_none()
     if not domain:
         raise HTTPException(404, "Domain not found")
-    if domain.owner_id != current.id and current.role not in (Role.superadmin, Role.admin):
+    if domain.owner_id != current.id and current.role not in (
+        Role.superadmin,
+        Role.admin,
+    ):
         raise HTTPException(403, "Access denied")
     old_php = domain.php_version
     for field, val in body.model_dump(exclude_none=True).items():
@@ -701,11 +789,14 @@ async def update_domain(domain_id: int, body: DomainUpdate, db: AsyncSession = D
     return {"ok": True}
 
 
-async def _recreate_container_for_domain(domain_name: str, php_version: str, db) -> None:
+async def _recreate_container_for_domain(
+    domain_name: str, php_version: str, db
+) -> None:
     """Background task: stop/remove existing container and start a new one with updated PHP version."""
     try:
         from app.routers.docker_mgr import container_name, _release_ports
         from app.docker_client import remove_container, stop_container
+
         name = container_name(domain_name)
         # Stop and remove old container (preserves volume-mounted /var/www/html)
         try:
@@ -738,7 +829,10 @@ async def reset_domain_dns(
     domain = result.scalar_one_or_none()
     if not domain:
         raise HTTPException(404, "Domain not found")
-    if domain.owner_id != current.id and current.role not in (Role.superadmin, Role.admin):
+    if domain.owner_id != current.id and current.role not in (
+        Role.superadmin,
+        Role.admin,
+    ):
         raise HTTPException(403, "Access denied")
     # Wipe existing zone then re-provision from scratch
     await deprovision_domain_dns(domain.name)
@@ -749,8 +843,8 @@ async def reset_domain_dns(
 @router.post("/{domain_id}/set-master", status_code=200)
 async def set_master_domain(
     domain_id: int,
-    db:      AsyncSession = Depends(get_db),
-    current: User         = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_current_user),
 ):
     """Designate this domain as the panel master domain (PANEL_DOMAIN).
 
@@ -773,7 +867,7 @@ async def set_master_domain(
     for d in all_result.scalars().all():
         if d.id == domain_id:
             d.is_master = True
-        elif getattr(d, 'is_master', False):
+        elif getattr(d, "is_master", False):
             d.is_master = False
     await db.commit()
 
@@ -793,19 +887,22 @@ async def set_master_domain(
 def _update_env_var(key: str, value: str) -> None:
     """Write or update a key=value pair in .env (non-blocking, best-effort)."""
     import re as _re
+
     env_path = os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env")
     env_path = os.path.normpath(env_path)
     try:
         content = open(env_path).read() if os.path.exists(env_path) else ""
         if f"{key}=" in content:
-            content = _re.sub(rf"^{key}=.*$", f"{key}={value}", content, flags=_re.MULTILINE)
+            content = _re.sub(
+                rf"^{key}=.*$", f"{key}={value}", content, flags=_re.MULTILINE
+            )
         else:
             content += f"\n{key}={value}\n"
         # L5: Restrict .env file to owner-only read/write (contains secrets)
         fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(content)
-        log.info("Updated .env: %s=%s", key, value)
+        log.info("Updated .env: %s=<redacted>", key)
     except Exception as exc:
         log.warning("Could not update .env %s: %s", key, exc)
 
@@ -814,6 +911,7 @@ async def _sync_all_ns_for_master(panel_domain: str) -> None:
     """Background: sync NS records on all zones after master domain change."""
     try:
         from app.dns_helper import sync_panel_ns_zone, get_external_ip
+
         ip = await get_external_ip()
         if ip:
             await sync_panel_ns_zone(ip)
@@ -822,12 +920,19 @@ async def _sync_all_ns_for_master(panel_domain: str) -> None:
 
 
 @router.delete("/{domain_id}", status_code=204)
-async def delete_domain(domain_id: int, db: AsyncSession = Depends(get_db), current: User = Depends(get_current_user)):
+async def delete_domain(
+    domain_id: int,
+    db: AsyncSession = Depends(get_db),
+    current: User = Depends(get_current_user),
+):
     result = await db.execute(select(Domain).where(Domain.id == domain_id))
     domain = result.scalar_one_or_none()
     if not domain:
         raise HTTPException(404, "Domain not found")
-    if domain.owner_id != current.id and current.role not in (Role.superadmin, Role.admin):
+    if domain.owner_id != current.id and current.role not in (
+        Role.superadmin,
+        Role.admin,
+    ):
         raise HTTPException(403, "Access denied")
     domain_name = domain.name
     await db.delete(domain)

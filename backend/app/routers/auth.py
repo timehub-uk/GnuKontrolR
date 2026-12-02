@@ -1,4 +1,5 @@
 """Authentication endpoints."""
+
 import os
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -10,18 +11,27 @@ from pydantic import BaseModel, EmailStr
 from typing import Optional
 
 from app.database import get_db
+from app.encrypt import blind_index
 from app.notify import push as notify_push
 from app.models.user import User, Role
 from app.models.mfa_device import MFADevice
 from app.models.password_policy import PasswordHistory
 from app.auth import (
-    verify_password, hash_password,
-    create_access_token, create_refresh_token, create_mfa_token,
-    get_current_user, get_current_user_from_cookie_or_header,
-    validate_password_strength, oauth2_scheme,
-    set_tokens_in_cookies, clear_auth_cookies,
+    verify_password,
+    hash_password,
+    create_access_token,
+    create_refresh_token,
+    create_mfa_token,
+    get_current_user,
+    get_current_user_from_cookie_or_header,
+    validate_password_strength,
+    oauth2_scheme,
+    set_tokens_in_cookies,
+    clear_auth_cookies,
     get_token_from_cookie,
-    SECRET_KEY, ALGORITHM, REFRESH_COOKIE,
+    SECRET_KEY,
+    ALGORITHM,
+    REFRESH_COOKIE,
 )
 from app.cache import get_redis
 import jwt
@@ -30,10 +40,18 @@ import pyotp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-_BLOCK_TTL            = 900  # 15 minutes in seconds
-_MFA_REQUIRED_ROLES = [r.strip() for r in __import__("os").environ.get("MFA_REQUIRED_ROLES", "admin,superadmin").split(",") if r.strip()]
-_MAX_FAILS            = 5
-_REFRESH_IDLE_TIMEOUT = int(os.environ.get("REFRESH_IDLE_TIMEOUT_SECONDS", "86400"))  # 24h default idle timeout
+_BLOCK_TTL = 900  # 15 minutes in seconds
+_MFA_REQUIRED_ROLES = [
+    r.strip()
+    for r in __import__("os")
+    .environ.get("MFA_REQUIRED_ROLES", "admin,superadmin")
+    .split(",")
+    if r.strip()
+]
+_MAX_FAILS = 5
+_REFRESH_IDLE_TIMEOUT = int(
+    os.environ.get("REFRESH_IDLE_TIMEOUT_SECONDS", "86400")
+)  # 24h default idle timeout
 
 
 def _get_client_ip(request: Request) -> str:
@@ -50,29 +68,29 @@ def _get_client_ip(request: Request) -> str:
 
 class RegisterRequest(BaseModel):
     # Account
-    username:  str
-    email:     EmailStr
-    password:  str
+    username: str
+    email: EmailStr
+    password: str
     full_name: str = ""
 
     # Customer profile
-    company:       str = ""
-    phone:         str = ""
+    company: str = ""
+    phone: str = ""
     address_line1: str = ""
     address_line2: str = ""
-    city:          str = ""
-    state:         str = ""
-    postcode:      str = ""
-    country:       str = ""
-    vat_number:    str = ""
+    city: str = ""
+    state: str = ""
+    postcode: str = ""
+    country: str = ""
+    vat_number: str = ""
 
 
 class TokenResponse(BaseModel):
-    access_token:  str
+    access_token: str
     refresh_token: str
-    token_type:    str = "bearer"
-    role:          str
-    username:      str
+    token_type: str = "bearer"
+    role: str
+    username: str
     mfa_enrollment_required: bool = False
 
 
@@ -113,9 +131,13 @@ async def login(
         except Exception:
             pass
 
-    result = await db.execute(select(User).where(User.username == form_data.username))
+    result = await db.execute(
+        select(User).where(User.username_hash == blind_index(form_data.username))
+    )
     user = result.scalar_one_or_none()
-    auth_ok = user is not None and verify_password(form_data.password, user.hashed_password)
+    auth_ok = user is not None and verify_password(
+        form_data.password, user.hashed_password
+    )
 
     if not auth_ok:
         r = await get_redis()
@@ -133,10 +155,14 @@ async def login(
                 user_count = await r.incr(user_fail_key)
                 await r.expire(user_fail_key, _BLOCK_TTL)
                 if user_count >= _MAX_FAILS:
-                    await r.setex(f"auth:user:blocked:{form_data.username}", _BLOCK_TTL, 1)
+                    await r.setex(
+                        f"auth:user:blocked:{form_data.username}", _BLOCK_TTL, 1
+                    )
             except Exception:
                 pass
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
+        )
 
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account disabled")
@@ -166,7 +192,7 @@ async def login(
     mfa_devices = mfa_result.scalars().all()
 
     # MFA enrollment required for roles listed in MFA_REQUIRED_ROLES
-    mfa_enrollment_required = (user.role.value in _MFA_REQUIRED_ROLES and not mfa_devices)
+    mfa_enrollment_required = user.role.value in _MFA_REQUIRED_ROLES and not mfa_devices
 
     if mfa_devices:
         # Return MFA challenge token instead of access token
@@ -175,13 +201,12 @@ async def login(
             "mfa_required": True,
             "mfa_token": mfa_token,
             "devices": [
-                {"id": d.id, "name": d.name, "type": "totp"}
-                for d in mfa_devices
+                {"id": d.id, "name": d.name, "type": "totp"} for d in mfa_devices
             ],
         }
 
     # Set httpOnly cookies for XSS-safe session persistence
-    access_token  = create_access_token(user.id, user.role, mfa_verified=False)
+    access_token = create_access_token(user.id, user.role, mfa_verified=False)
     refresh_token = create_refresh_token(user.id)
     token_resp = TokenResponse(
         access_token=access_token,
@@ -249,7 +274,7 @@ async def mfa_verify(
         raise HTTPException(401, "User not found")
 
     # Set httpOnly cookies
-    access_token  = create_access_token(user.id, user.role, mfa_verified=True)
+    access_token = create_access_token(user.id, user.role, mfa_verified=True)
     refresh_token = create_refresh_token(user.id)
     token_resp = TokenResponse(
         access_token=access_token,
@@ -262,7 +287,9 @@ async def mfa_verify(
 
 
 @router.post("/register", status_code=201)
-async def register(req: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)):
+async def register(
+    req: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
     # IP-based rate limiting (5 attempts per hour)
     client_ip = request.client.host if request.client else "unknown"
     if client_ip != "unknown":
@@ -273,7 +300,9 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
             if count == 1:
                 await r.expire(reg_key, 3600)
             if count > 5:
-                raise HTTPException(429, "Too many registration attempts. Try again in 1 hour.")
+                raise HTTPException(
+                    429, "Too many registration attempts. Try again in 1 hour."
+                )
 
     # Validate password strength
     pw_error = validate_password_strength(req.password)
@@ -305,18 +334,21 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
 
     if not is_first:
         import asyncio as _asyncio
-        _asyncio.create_task(notify_push(
-            db,
-            type    = "user_registered",
-            title   = f"New user registered: {user.username}",
-            message = f"'{user.username}' ({user.email}) registered a new account.",
-            details = {
-                "Username": user.username,
-                "Email":    user.email,
-                "Role":     user.role,
-                "Name":     user.full_name or "\u2014",
-            },
-        ))
+
+        _asyncio.create_task(
+            notify_push(
+                db,
+                type="user_registered",
+                title=f"New user registered: {user.username}",
+                message=f"'{user.username}' ({user.email}) registered a new account.",
+                details={
+                    "Username": user.username,
+                    "Email": user.email,
+                    "Role": user.role,
+                    "Name": user.full_name or "\u2014",
+                },
+            )
+        )
 
     return {"id": user.id, "username": user.username, "role": user.role}
 
@@ -324,26 +356,28 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
 @router.get("/me")
 async def me(current: User = Depends(get_current_user)):
     return {
-        "id":             current.id,
-        "username":       current.username,
-        "email":          current.email,
-        "full_name":      current.full_name,
+        "id": current.id,
+        "username": current.username,
+        "email": current.email,
+        "full_name": current.full_name,
         "preferred_name": current.preferred_name or "",
-        "role":           current.role,
-        "is_active":      current.is_active,
-        "disk_quota_mb":  current.disk_quota_mb,
-        "bw_quota_mb":    current.bw_quota_mb,
-        "max_domains":    current.max_domains,
-        "company":        current.company,
-        "phone":          current.phone,
-        "address_line1":  current.address_line1,
-        "address_line2":  current.address_line2,
-        "city":           current.city,
-        "state":          current.state,
-        "postcode":       current.postcode,
-        "country":        current.country,
-        "mfa_enabled":    current.mfa_enabled,
-        "password_changed_at": current.password_changed_at.isoformat() if current.password_changed_at else None,
+        "role": current.role,
+        "is_active": current.is_active,
+        "disk_quota_mb": current.disk_quota_mb,
+        "bw_quota_mb": current.bw_quota_mb,
+        "max_domains": current.max_domains,
+        "company": current.company,
+        "phone": current.phone,
+        "address_line1": current.address_line1,
+        "address_line2": current.address_line2,
+        "city": current.city,
+        "state": current.state,
+        "postcode": current.postcode,
+        "country": current.country,
+        "mfa_enabled": current.mfa_enabled,
+        "password_changed_at": current.password_changed_at.isoformat()
+        if current.password_changed_at
+        else None,
         "consent_version": current.consent_version,
         "marketing_opt_in": current.marketing_opt_in,
     }
@@ -400,12 +434,12 @@ async def change_password(
     # Prune excess history entries
     if len(recent) >= max_history:
         # Keep the N-1 most recent, plus the one we just added
-        to_keep = recent[-(max_history - 1):] if max_history > 1 else []
+        to_keep = recent[-(max_history - 1) :] if max_history > 1 else []
         keep_ids = [h.id for h in to_keep]
         from sqlalchemy import delete as _delete
+
         await db.execute(
-            _delete(PasswordHistory)
-            .where(
+            _delete(PasswordHistory).where(
                 PasswordHistory.user_id == current.id,
                 PasswordHistory.id.notin_(keep_ids) if keep_ids else True,
             )
@@ -435,7 +469,14 @@ async def change_password(
         except Exception:
             pass
 
-        asyncio.create_task(_create_container_for_domain(domain.name, domain.php_version or "8.2", db, owner_email=domain.acme_email))
+        asyncio.create_task(
+            _create_container_for_domain(
+                domain.name,
+                domain.php_version or "8.2",
+                db,
+                owner_email=domain.acme_email,
+            )
+        )
 
     await db.commit()
 
@@ -453,6 +494,7 @@ async def get_session(
     The frontend stores the access_token in memory and sends it as Bearer header.
     """
     from app.auth import ACCESS_COOKIE
+
     # Try access token cookie first (faster, no DB hit)
     access_cookie = get_token_from_cookie(request, ACCESS_COOKIE)
     if access_cookie:
@@ -484,21 +526,25 @@ async def get_session(
                 if user and user.is_active and not user.is_suspended:
                     access_token = create_access_token(user.id, user.role)
                     refresh_token = create_refresh_token(user.id)
-                    response = JSONResponse({
-                        "access_token": access_token,
-                        "token_type": "bearer",
-                        "role": user.role,
-                        "username": user.username,
-                        "id": user.id,
-                        "email": user.email,
-                    })
+                    response = JSONResponse(
+                        {
+                            "access_token": access_token,
+                            "token_type": "bearer",
+                            "role": user.role,
+                            "username": user.username,
+                            "id": user.id,
+                            "email": user.email,
+                        }
+                    )
                     # Rotate refresh token and set new cookies
                     set_tokens_in_cookies(response, access_token, refresh_token)
                     # Blacklist old refresh token
                     r = await get_redis()
                     if r:
                         try:
-                            await r.setex(f"token:blacklisted:{refresh_cookie}", 86400, 1)
+                            await r.setex(
+                                f"token:blacklisted:{refresh_cookie}", 86400, 1
+                            )
                         except Exception:
                             pass
                     return response
@@ -543,7 +589,9 @@ async def refresh_token(
         if iat is not None:
             elapsed = datetime.now(timezone.utc).timestamp() - iat
             if elapsed > _REFRESH_IDLE_TIMEOUT:
-                raise HTTPException(401, "Session expired due to inactivity. Please log in again.")
+                raise HTTPException(
+                    401, "Session expired due to inactivity. Please log in again."
+                )
         user_id = int(payload["sub"])
     except HTTPException:
         raise
@@ -555,8 +603,8 @@ async def refresh_token(
         raise HTTPException(401, "User not found or inactive")
 
     # Issue new tokens
-    access_token  = create_access_token(user.id, user.role)
-    new_refresh   = create_refresh_token(user.id)
+    access_token = create_access_token(user.id, user.role)
+    new_refresh = create_refresh_token(user.id)
 
     # Blacklist old refresh token
     if r:
@@ -565,13 +613,15 @@ async def refresh_token(
         except Exception:
             pass
 
-    response = JSONResponse({
-        "access_token": access_token,
-        "refresh_token": new_refresh,
-        "token_type": "bearer",
-        "role": user.role,
-        "username": user.username,
-    })
+    response = JSONResponse(
+        {
+            "access_token": access_token,
+            "refresh_token": new_refresh,
+            "token_type": "bearer",
+            "role": user.role,
+            "username": user.username,
+        }
+    )
     set_tokens_in_cookies(response, access_token, new_refresh)
     return response
 
@@ -602,7 +652,10 @@ async def logout(
                 await r.setex(f"token:blacklisted:{token}", ttl, 1)
             except Exception as e:
                 import logging
-                logging.getLogger("webpanel.auth").warning("Failed to blacklist token: %s", e)
+
+                logging.getLogger("webpanel.auth").warning(
+                    "Failed to blacklist token: %s", e
+                )
 
     # Clear auth cookies
     response = Response(status_code=204)

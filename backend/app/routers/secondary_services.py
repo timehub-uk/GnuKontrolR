@@ -5,6 +5,7 @@ fields, then runs as a Docker container on webpanel_net.
 
 All docker operations use the Docker HTTP API via docker-api-proxy.
 """
+
 import asyncio
 import json
 import logging
@@ -22,8 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import require_admin
 from app.database import get_db
 from app.docker_client import (
-    inspect_container, create_container, start_container,
-    stop_container, remove_container, container_logs, exec_run_sync,
+    inspect_container,
+    create_container,
+    start_container,
+    stop_container,
+    remove_container,
+    container_logs,
+    exec_run_sync,
 )
 from app.models.secondary_service import SecondaryService
 from app.models.secondary_service_blob import SecondaryServiceBlob
@@ -45,10 +51,21 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "portainer/portainer-ce:latest",
         "default_container_name": "webpanel_portainer",
         "config_schema": [
-            {"key": "port", "label": "Web UI Port", "type": "number", "default": 9443, "required": True,
-             "description": "HTTPS port for the Portainer dashboard"},
-            {"key": "password", "label": "Admin Password", "type": "password", "required": True,
-             "description": "Initial admin password for Portainer (can be changed later)"},
+            {
+                "key": "port",
+                "label": "Web UI Port",
+                "type": "number",
+                "default": 9443,
+                "required": True,
+                "description": "HTTPS port for the Portainer dashboard",
+            },
+            {
+                "key": "password",
+                "label": "Admin Password",
+                "type": "password",
+                "required": True,
+                "description": "Initial admin password for Portainer (can be changed later)",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "Portainer is a lightweight service management UI that allows you to easily manage your Docker containers, images, networks, and volumes.",
@@ -61,14 +78,37 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "minio/minio:latest",
         "default_container_name": "webpanel_minio",
         "config_schema": [
-            {"key": "port_api", "label": "API Port", "type": "number", "default": 9000, "required": True,
-             "description": "S3-compatible API port"},
-            {"key": "port_console", "label": "Console Port", "type": "number", "default": 9001, "required": True,
-             "description": "Web management console port"},
-            {"key": "root_user", "label": "Root Username", "type": "text", "default": "minioadmin", "required": True,
-             "description": "MinIO root user (min 3 characters)"},
-            {"key": "root_password", "label": "Root Password", "type": "password", "required": True,
-             "description": "MinIO root password (min 8 characters)"},
+            {
+                "key": "port_api",
+                "label": "API Port",
+                "type": "number",
+                "default": 9000,
+                "required": True,
+                "description": "S3-compatible API port",
+            },
+            {
+                "key": "port_console",
+                "label": "Console Port",
+                "type": "number",
+                "default": 9001,
+                "required": True,
+                "description": "Web management console port",
+            },
+            {
+                "key": "root_user",
+                "label": "Root Username",
+                "type": "text",
+                "default": "minioadmin",
+                "required": True,
+                "description": "MinIO root user (min 3 characters)",
+            },
+            {
+                "key": "root_password",
+                "label": "Root Password",
+                "type": "password",
+                "required": True,
+                "description": "MinIO root password (min 8 characters)",
+            },
         ],
         "web_port": "{{port_console}}",
         "description_full": "MinIO is a high-performance, S3-compatible object store. Use it for storing backups, static assets, logs, or any unstructured data.",
@@ -81,12 +121,29 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "n8nio/n8n:latest",
         "default_container_name": "webpanel_n8n",
         "config_schema": [
-            {"key": "port", "label": "Web UI Port", "type": "number", "default": 5678, "required": True,
-             "description": "Port for the n8n web interface"},
-            {"key": "encryption_key", "label": "Encryption Key", "type": "password", "required": True,
-             "description": "Used to encrypt credentials in n8n database"},
-            {"key": "timezone", "label": "Timezone", "type": "text", "default": "UTC", "required": False,
-             "description": "Server timezone (e.g. Europe/London, America/New_York)"},
+            {
+                "key": "port",
+                "label": "Web UI Port",
+                "type": "number",
+                "default": 5678,
+                "required": True,
+                "description": "Port for the n8n web interface",
+            },
+            {
+                "key": "encryption_key",
+                "label": "Encryption Key",
+                "type": "password",
+                "required": True,
+                "description": "Used to encrypt credentials in n8n database",
+            },
+            {
+                "key": "timezone",
+                "label": "Timezone",
+                "type": "text",
+                "default": "UTC",
+                "required": False,
+                "description": "Server timezone (e.g. Europe/London, America/New_York)",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "n8n is a workflow automation tool that lets you connect apps and create automations without code. Supports 400+ integrations.",
@@ -99,8 +156,14 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "louislam/uptime-kuma:latest",
         "default_container_name": "webpanel_uptime_kuma",
         "config_schema": [
-            {"key": "port", "label": "Web UI Port", "type": "number", "default": 3001, "required": True,
-             "description": "Port for the Uptime Kuma dashboard"},
+            {
+                "key": "port",
+                "label": "Web UI Port",
+                "type": "number",
+                "default": 3001,
+                "required": True,
+                "description": "Port for the Uptime Kuma dashboard",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "Uptime Kuma is a self-hosted monitoring tool like Uptime Robot. Monitor HTTP, HTTPS, TCP, DNS, Ping, and get notifications via Telegram, Discord, email, and more.",
@@ -113,8 +176,14 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "netdata/netdata:latest",
         "default_container_name": "webpanel_netdata",
         "config_schema": [
-            {"key": "port", "label": "Dashboard Port", "type": "number", "default": 19999, "required": True,
-             "description": "Port for the NetData real-time dashboard"},
+            {
+                "key": "port",
+                "label": "Dashboard Port",
+                "type": "number",
+                "default": 19999,
+                "required": True,
+                "description": "Port for the NetData real-time dashboard",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "NetData is a real-time performance monitoring tool that provides unparalleled insights into your systems and applications.",
@@ -127,8 +196,14 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "ghcr.io/dgtlmoon/changedetection.io:latest",
         "default_container_name": "webpanel_changedetection",
         "config_schema": [
-            {"key": "port", "label": "Web UI Port", "type": "number", "default": 5000, "required": True,
-             "description": "Port for the ChangeDetection dashboard"},
+            {
+                "key": "port",
+                "label": "Web UI Port",
+                "type": "number",
+                "default": 5000,
+                "required": True,
+                "description": "Port for the ChangeDetection dashboard",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "ChangeDetection.io monitors web pages for changes and notifies you when content changes. Perfect for tracking price changes, documentation updates, and more.",
@@ -141,10 +216,21 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "vaultwarden/server:latest",
         "default_container_name": "webpanel_vaultwarden",
         "config_schema": [
-            {"key": "port", "label": "Web UI Port", "type": "number", "default": 8081, "required": True,
-             "description": "Port for the Vaultwarden web interface"},
-            {"key": "admin_token", "label": "Admin Token", "type": "password", "required": True,
-             "description": "Token for accessing the Vaultwarden admin panel"},
+            {
+                "key": "port",
+                "label": "Web UI Port",
+                "type": "number",
+                "default": 8081,
+                "required": True,
+                "description": "Port for the Vaultwarden web interface",
+            },
+            {
+                "key": "admin_token",
+                "label": "Admin Token",
+                "type": "password",
+                "required": True,
+                "description": "Token for accessing the Vaultwarden admin panel",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "Vaultwarden is a lightweight self-hosted password manager compatible with Bitwarden clients. Store, sync, and share passwords securely.",
@@ -157,12 +243,30 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "jc21/nginx-proxy-manager:latest",
         "default_container_name": "webpanel_npm",
         "config_schema": [
-            {"key": "port_http", "label": "HTTP Port", "type": "number", "default": 8080, "required": True,
-             "description": "HTTP proxy entry port"},
-            {"key": "port_https", "label": "HTTPS Port", "type": "number", "default": 8443, "required": True,
-             "description": "HTTPS proxy entry port"},
-            {"key": "port_admin", "label": "Admin UI Port", "type": "number", "default": 8181, "required": True,
-             "description": "Port for the admin web interface"},
+            {
+                "key": "port_http",
+                "label": "HTTP Port",
+                "type": "number",
+                "default": 8080,
+                "required": True,
+                "description": "HTTP proxy entry port",
+            },
+            {
+                "key": "port_https",
+                "label": "HTTPS Port",
+                "type": "number",
+                "default": 8443,
+                "required": True,
+                "description": "HTTPS proxy entry port",
+            },
+            {
+                "key": "port_admin",
+                "label": "Admin UI Port",
+                "type": "number",
+                "default": 8181,
+                "required": True,
+                "description": "Port for the admin web interface",
+            },
         ],
         "web_port": "{{port_admin}}",
         "description_full": "Nginx Proxy Manager provides a beautiful web interface to manage Nginx proxy hosts, SSL certificates, and access lists.",
@@ -175,18 +279,54 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "bluenviron/mediamtx:latest",
         "default_container_name": "webpanel_mediamtx",
         "config_schema": [
-            {"key": "rtsp_port", "label": "RTSP Port", "type": "number", "default": 8554, "required": True,
-             "description": "Port for RTSP publishing/reading (TCP+UDP)"},
-            {"key": "rtmp_port", "label": "RTMP Port", "type": "number", "default": 1935, "required": True,
-             "description": "Port for RTMP publishing/reading (TCP)"},
-            {"key": "hls_port", "label": "HLS Port", "type": "number", "default": 8888, "required": True,
-             "description": "Port for HLS playback (TCP)"},
-            {"key": "webrtc_port", "label": "WebRTC Port", "type": "number", "default": 8889, "required": True,
-             "description": "Port for WebRTC signaling (TCP)"},
-            {"key": "webrtc_udp_port", "label": "WebRTC UDP Port", "type": "number", "default": 8189, "required": True,
-             "description": "Port for WebRTC media transfer (UDP)"},
-            {"key": "srt_port", "label": "SRT Port", "type": "number", "default": 8890, "required": True,
-             "description": "Port for SRT publishing/reading (UDP)"},
+            {
+                "key": "rtsp_port",
+                "label": "RTSP Port",
+                "type": "number",
+                "default": 8554,
+                "required": True,
+                "description": "Port for RTSP publishing/reading (TCP+UDP)",
+            },
+            {
+                "key": "rtmp_port",
+                "label": "RTMP Port",
+                "type": "number",
+                "default": 1935,
+                "required": True,
+                "description": "Port for RTMP publishing/reading (TCP)",
+            },
+            {
+                "key": "hls_port",
+                "label": "HLS Port",
+                "type": "number",
+                "default": 8888,
+                "required": True,
+                "description": "Port for HLS playback (TCP)",
+            },
+            {
+                "key": "webrtc_port",
+                "label": "WebRTC Port",
+                "type": "number",
+                "default": 8889,
+                "required": True,
+                "description": "Port for WebRTC signaling (TCP)",
+            },
+            {
+                "key": "webrtc_udp_port",
+                "label": "WebRTC UDP Port",
+                "type": "number",
+                "default": 8189,
+                "required": True,
+                "description": "Port for WebRTC media transfer (UDP)",
+            },
+            {
+                "key": "srt_port",
+                "label": "SRT Port",
+                "type": "number",
+                "default": 8890,
+                "required": True,
+                "description": "Port for SRT publishing/reading (UDP)",
+            },
         ],
         "web_port": "{{hls_port}}",
         "description_full": "MediaMTX (formerly rtsp-simple-server) is a ready-to-use, zero-dependency media server and media proxy that allows to publish, read, and share live video and audio streams.",
@@ -199,8 +339,14 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "docker_image": "webpanel/mediadump:latest",
         "default_container_name": "webpanel_mediadump",
         "config_schema": [
-            {"key": "port", "label": "Web UI Port", "type": "number", "default": 5001, "required": True,
-             "description": "Port for the Media Dump web interface"},
+            {
+                "key": "port",
+                "label": "Web UI Port",
+                "type": "number",
+                "default": 5001,
+                "required": True,
+                "description": "Port for the Media Dump web interface",
+            },
         ],
         "web_port": "{{port}}",
         "description_full": "Media Dump is an automated file scaler and transcoder. Upload any video or audio file, and it dynamically converts it to 720p and 1080p video profiles, plus 48kbps, 96kbps, and 128kbps audio profiles, organized inside a unique folder named by UUID.",
@@ -227,8 +373,10 @@ def _container_state(container_name: str) -> str:
         info = inspect_container(container_name)
         # Since inspect_container is async but we're sync, use wrapper
         import httpx
+
         with httpx.Client(timeout=5, verify=False) as client:
             from app.docker_client import DOCKER_API_URL
+
             resp = client.get(f"{DOCKER_API_URL}/containers/{container_name}/json")
             if resp.status_code == 404:
                 return "not installed"
@@ -250,6 +398,7 @@ def _container_port(container_name: str, container_port: int) -> Optional[str]:
     try:
         import httpx
         from app.docker_client import DOCKER_API_URL
+
         with httpx.Client(timeout=5, verify=False) as client:
             resp = client.get(f"{DOCKER_API_URL}/containers/{container_name}/json")
             if resp.status_code != 200:
@@ -267,6 +416,7 @@ def _container_port(container_name: str, container_port: int) -> Optional[str]:
 async def _ensure_secondary_table(db: AsyncSession) -> None:
     """Create secondary_service records for any missing catalogue entries."""
     from sqlalchemy import text
+
     for key, info in SECONDARY_CATALOGUE.items():
         existing = await db.execute(
             select(SecondaryService).where(SecondaryService.key == key)
@@ -288,6 +438,7 @@ async def _ensure_secondary_table(db: AsyncSession) -> None:
 
 
 # ── Helpers that build docker-run args ──────────────────────────────────────
+
 
 def _build_container_config(key: str, config: dict) -> dict:
     """Build a Docker API container config from the catalogue + user config."""
@@ -346,18 +497,22 @@ def _build_container_config(key: str, config: dict) -> dict:
     while i < len(extra_args):
         arg = extra_args[i]
         if arg == "--memory" and i + 1 < len(extra_args):
-            container_config["HostConfig"]["Memory"] = int(
-                extra_args[i + 1].rstrip("m")) * 1024 * 1024
+            container_config["HostConfig"]["Memory"] = (
+                int(extra_args[i + 1].rstrip("m")) * 1024 * 1024
+            )
             i += 2
         elif arg == "--cpus" and i + 1 < len(extra_args):
             container_config["HostConfig"]["NanoCpus"] = int(
-                float(extra_args[i + 1]) * 1e9)
+                float(extra_args[i + 1]) * 1e9
+            )
             i += 2
         elif arg == "--tmpfs" and i + 1 < len(extra_args):
             if "Tmpfs" not in container_config["HostConfig"]:
                 container_config["HostConfig"]["Tmpfs"] = {}
             parts = extra_args[i + 1].split(":", 1)
-            container_config["HostConfig"]["Tmpfs"][parts[0]] = parts[1] if len(parts) > 1 else ""
+            container_config["HostConfig"]["Tmpfs"][parts[0]] = (
+                parts[1] if len(parts) > 1 else ""
+            )
             i += 2
         elif arg == "--user" and i + 1 < len(extra_args):
             container_config["User"] = extra_args[i + 1]
@@ -373,7 +528,9 @@ def _build_container_config(key: str, config: dict) -> dict:
             container_config["HostConfig"]["CapAdd"].append(extra_args[i + 1])
             i += 2
         elif arg == "--read-only" and i + 1 < len(extra_args):
-            container_config["HostConfig"]["ReadonlyRootfs"] = extra_args[i + 1].lower() == "true"
+            container_config["HostConfig"]["ReadonlyRootfs"] = (
+                extra_args[i + 1].lower() == "true"
+            )
             i += 2
         elif arg.startswith("--"):
             i += 2  # skip flag + value
@@ -391,6 +548,7 @@ def _build_container_config(key: str, config: dict) -> dict:
 
 # ── Define port_mappings, volumes, env_vars per service ─────────────────────
 
+
 def _enrich_catalogue() -> None:
     """Add runtime metadata (ports, volumes, env_vars) to each catalogue entry."""
     _port_mappings: dict[str, list[dict]] = {
@@ -398,8 +556,16 @@ def _enrich_catalogue() -> None:
             {"config_key": "port", "container_port": 9443, "default_host_port": 9443},
         ],
         "minio": [
-            {"config_key": "port_api", "container_port": 9000, "default_host_port": 9000},
-            {"config_key": "port_console", "container_port": 9001, "default_host_port": 9001},
+            {
+                "config_key": "port_api",
+                "container_port": 9000,
+                "default_host_port": 9000,
+            },
+            {
+                "config_key": "port_console",
+                "container_port": 9001,
+                "default_host_port": 9001,
+            },
         ],
         "n8n": [
             {"config_key": "port", "container_port": 5678, "default_host_port": 5678},
@@ -417,18 +583,65 @@ def _enrich_catalogue() -> None:
             {"config_key": "port", "container_port": 80, "default_host_port": 8081},
         ],
         "nginx_proxy_manager": [
-            {"config_key": "port_http", "container_port": 80, "default_host_port": 8080},
-            {"config_key": "port_https", "container_port": 443, "default_host_port": 8443},
-            {"config_key": "port_admin", "container_port": 81, "default_host_port": 8181},
+            {
+                "config_key": "port_http",
+                "container_port": 80,
+                "default_host_port": 8080,
+            },
+            {
+                "config_key": "port_https",
+                "container_port": 443,
+                "default_host_port": 8443,
+            },
+            {
+                "config_key": "port_admin",
+                "container_port": 81,
+                "default_host_port": 8181,
+            },
         ],
         "mediamtx": [
-            {"config_key": "rtsp_port", "container_port": 8554, "default_host_port": 8554, "protocol": "tcp"},
-            {"config_key": "rtsp_port", "container_port": 8554, "default_host_port": 8554, "protocol": "udp"},
-            {"config_key": "rtmp_port", "container_port": 1935, "default_host_port": 1935, "protocol": "tcp"},
-            {"config_key": "hls_port", "container_port": 8888, "default_host_port": 8888, "protocol": "tcp"},
-            {"config_key": "webrtc_port", "container_port": 8889, "default_host_port": 8889, "protocol": "tcp"},
-            {"config_key": "webrtc_udp_port", "container_port": 8189, "default_host_port": 8189, "protocol": "udp"},
-            {"config_key": "srt_port", "container_port": 8890, "default_host_port": 8890, "protocol": "udp"},
+            {
+                "config_key": "rtsp_port",
+                "container_port": 8554,
+                "default_host_port": 8554,
+                "protocol": "tcp",
+            },
+            {
+                "config_key": "rtsp_port",
+                "container_port": 8554,
+                "default_host_port": 8554,
+                "protocol": "udp",
+            },
+            {
+                "config_key": "rtmp_port",
+                "container_port": 1935,
+                "default_host_port": 1935,
+                "protocol": "tcp",
+            },
+            {
+                "config_key": "hls_port",
+                "container_port": 8888,
+                "default_host_port": 8888,
+                "protocol": "tcp",
+            },
+            {
+                "config_key": "webrtc_port",
+                "container_port": 8889,
+                "default_host_port": 8889,
+                "protocol": "tcp",
+            },
+            {
+                "config_key": "webrtc_udp_port",
+                "container_port": 8189,
+                "default_host_port": 8189,
+                "protocol": "udp",
+            },
+            {
+                "config_key": "srt_port",
+                "container_port": 8890,
+                "default_host_port": 8890,
+                "protocol": "udp",
+            },
         ],
         "mediadump": [
             {"config_key": "port", "container_port": 5001, "default_host_port": 5001},
@@ -437,7 +650,10 @@ def _enrich_catalogue() -> None:
 
     _volumes: dict[str, list[dict]] = {
         "portainer": [
-            {"host_path": "/var/run/docker.sock", "container_path": "/var/run/docker.sock"},
+            {
+                "host_path": "/var/run/docker.sock",
+                "container_path": "/var/run/docker.sock",
+            },
             {"host_path": "portainer_data", "container_path": "/data"},
         ],
         "minio": [
@@ -474,30 +690,74 @@ def _enrich_catalogue() -> None:
 
     _env_vars: dict[str, list[dict]] = {
         "minio": [
-            {"var_name": "MINIO_ROOT_USER", "config_key": "root_user", "default": "minioadmin"},
+            {
+                "var_name": "MINIO_ROOT_USER",
+                "config_key": "root_user",
+                "default": "minioadmin",
+            },
             {"var_name": "MINIO_ROOT_PASSWORD", "config_key": "root_password"},
         ],
         "n8n": [
             {"var_name": "N8N_ENCRYPTION_KEY", "config_key": "encryption_key"},
-            {"var_name": "GENERIC_TIMEZONE", "config_key": "timezone", "default": "UTC"},
+            {
+                "var_name": "GENERIC_TIMEZONE",
+                "config_key": "timezone",
+                "default": "UTC",
+            },
             {"var_name": "N8N_PORT", "config_key": "port", "default": 5678},
         ],
         "netdata": [
-            {"var_name": "NETDATA_CLAIM_TOKEN", "config_key": "claim_token", "default": ""},
+            {
+                "var_name": "NETDATA_CLAIM_TOKEN",
+                "config_key": "claim_token",
+                "default": "",
+            },
             {"var_name": "NETDATA_CLAIM_URL", "config_key": "claim_url", "default": ""},
         ],
         "vaultwarden": [
             {"var_name": "ADMIN_TOKEN", "config_key": "admin_token"},
         ],
         "mediamtx": [
-            {"var_name": "MTX_RTSPADDRESS", "config_key": "_rtsp_addr", "default": ":{{rtsp_port}}"},
-            {"var_name": "MTX_RTMPADDRESS", "config_key": "_rtmp_addr", "default": ":{{rtmp_port}}"},
-            {"var_name": "MTX_HLSADDRESS", "config_key": "_hls_addr", "default": ":{{hls_port}}"},
-            {"var_name": "MTX_WEBRTCADDRESS", "config_key": "_webrtc_addr", "default": ":{{webrtc_port}}"},
-            {"var_name": "MTX_WEBRTCLOCALUDPADDRESS", "config_key": "_webrtc_udp_addr", "default": ":{{webrtc_udp_port}}"},
-            {"var_name": "MTX_SRTADDRESS", "config_key": "_srt_addr", "default": ":{{srt_port}}"},
-            {"var_name": "MTX_METRICS", "config_key": "_metrics_enable", "default": "yes"},
-            {"var_name": "MTX_METRICSADDRESS", "config_key": "_metrics_addr", "default": ":9998"},
+            {
+                "var_name": "MTX_RTSPADDRESS",
+                "config_key": "_rtsp_addr",
+                "default": ":{{rtsp_port}}",
+            },
+            {
+                "var_name": "MTX_RTMPADDRESS",
+                "config_key": "_rtmp_addr",
+                "default": ":{{rtmp_port}}",
+            },
+            {
+                "var_name": "MTX_HLSADDRESS",
+                "config_key": "_hls_addr",
+                "default": ":{{hls_port}}",
+            },
+            {
+                "var_name": "MTX_WEBRTCADDRESS",
+                "config_key": "_webrtc_addr",
+                "default": ":{{webrtc_port}}",
+            },
+            {
+                "var_name": "MTX_WEBRTCLOCALUDPADDRESS",
+                "config_key": "_webrtc_udp_addr",
+                "default": ":{{webrtc_udp_port}}",
+            },
+            {
+                "var_name": "MTX_SRTADDRESS",
+                "config_key": "_srt_addr",
+                "default": ":{{srt_port}}",
+            },
+            {
+                "var_name": "MTX_METRICS",
+                "config_key": "_metrics_enable",
+                "default": "yes",
+            },
+            {
+                "var_name": "MTX_METRICSADDRESS",
+                "config_key": "_metrics_addr",
+                "default": ":9998",
+            },
         ],
         "mediadump": [
             {"var_name": "HOME", "config_key": "_home", "default": "/tmp"},
@@ -506,27 +766,40 @@ def _enrich_catalogue() -> None:
 
     _extra_args: dict[str, list[str]] = {
         "portainer": [
-            "--restart", "unless-stopped",
-            "-e", "SELINUX=false",
+            "--restart",
+            "unless-stopped",
+            "-e",
+            "SELINUX=false",
         ],
         "netdata": [
-            "--cap-add", "SYS_PTRACE",
-            "--security-opt", "apparmor=unconfined",
+            "--cap-add",
+            "SYS_PTRACE",
+            "--security-opt",
+            "apparmor=unconfined",
         ],
         "nginx_proxy_manager": [
-            "--restart", "unless-stopped",
+            "--restart",
+            "unless-stopped",
         ],
         "mediamtx": [
-            "--user", "65534:65534",
-            "--cap-drop", "ALL",
-            "--read-only", "true",
-            "--tmpfs", "/tmp:noexec,nosuid,size=16M",
+            "--user",
+            "65534:65534",
+            "--cap-drop",
+            "ALL",
+            "--read-only",
+            "true",
+            "--tmpfs",
+            "/tmp:noexec,nosuid,size=16M",
         ],
         "mediadump": [
-            "--user", "65534:65534",
-            "--cap-drop", "ALL",
-            "--read-only", "true",
-            "--tmpfs", "/tmp:noexec,nosuid,size=16M",
+            "--user",
+            "65534:65534",
+            "--cap-drop",
+            "ALL",
+            "--read-only",
+            "true",
+            "--tmpfs",
+            "/tmp:noexec,nosuid,size=16M",
         ],
     }
 
@@ -550,6 +823,7 @@ _enrich_catalogue()
 # ────────────────────────────────────────────────────────────────────────────
 # API Endpoints
 # ────────────────────────────────────────────────────────────────────────────
+
 
 @router.get("/catalogue")
 async def list_catalogue():
@@ -632,6 +906,7 @@ async def get_service_config(
     saved_config = {}
     try:
         from app.database import AsyncSessionLocal
+
         async with AsyncSessionLocal() as session:
             result = await session.execute(
                 select(SecondaryService).where(SecondaryService.key == key)
@@ -674,17 +949,24 @@ async def enable_secondary_service(
     )
     svc = result.scalar_one_or_none()
     if not svc:
-        raise HTTPException(404, "Service not found in database — re-run GET /api/server/secondary first")
+        raise HTTPException(
+            404,
+            "Service not found in database — re-run GET /api/server/secondary first",
+        )
 
     if svc.enabled:
-        raise HTTPException(409, f"{svc.name} is already enabled. Disable it first to reconfigure.")
+        raise HTTPException(
+            409, f"{svc.name} is already enabled. Disable it first to reconfigure."
+        )
 
     config = body.config or {}
     container_name = entry["default_container_name"]
 
     # Auto-generate passwords for any password-type fields that are empty
     for field in entry["config_schema"]:
-        if field["type"] == "password" and (not config.get(field["key"]) or config.get(field["key"]) == ""):
+        if field["type"] == "password" and (
+            not config.get(field["key"]) or config.get(field["key"]) == ""
+        ):
             config[field["key"]] = _random_password()
 
     # Validate required fields
@@ -712,9 +994,11 @@ async def enable_secondary_service(
     if blob_entry:
         temp_path = f"/tmp/{blob_entry.filename}"
         log.info("Found database blob for %s, extracting to %s...", key, temp_path)
+
         def _write_temp():
             with open(temp_path, "wb") as f:
                 f.write(blob_entry.blob_data)
+
         await loop.run_in_executor(None, _write_temp)
 
     def _deploy(t_path=None):
@@ -728,7 +1012,10 @@ async def enable_secondary_service(
             if t_path and os.path.exists(t_path):
                 try:
                     if t_path.endswith(".tar"):
-                        log.info("Loading image from temporary location %s into Docker...", t_path)
+                        log.info(
+                            "Loading image from temporary location %s into Docker...",
+                            t_path,
+                        )
                         with open(t_path, "rb") as f:
                             load_resp = client.post(
                                 f"{DOCKER_API_URL}/images/load",
@@ -737,10 +1024,16 @@ async def enable_secondary_service(
                                 timeout=300,
                             )
                             if load_resp.status_code in (200, 201):
-                                log.info("Successfully loaded image from database blob into Docker.")
+                                log.info(
+                                    "Successfully loaded image from database blob into Docker."
+                                )
                                 loaded_successfully = True
                             else:
-                                log.warning("Image load from blob returned status %d: %s", load_resp.status_code, load_resp.text[:300])
+                                log.warning(
+                                    "Image load from blob returned status %d: %s",
+                                    load_resp.status_code,
+                                    load_resp.text[:300],
+                                )
                     else:
                         # Non-Docker installer file
                         is_docker = False
@@ -748,8 +1041,13 @@ async def enable_secondary_service(
                         os.makedirs(dest_dir, exist_ok=True)
                         dest_path = os.path.join(dest_dir, os.path.basename(t_path))
 
-                        log.info("Copying installer from temp %s to destination %s...", t_path, dest_path)
+                        log.info(
+                            "Copying installer from temp %s to destination %s...",
+                            t_path,
+                            dest_path,
+                        )
                         import shutil
+
                         shutil.copy2(t_path, dest_path)
 
                         # If it is a shell script, make it executable and run it to install/setup
@@ -757,23 +1055,34 @@ async def enable_secondary_service(
                             log.info("Running installer script %s...", dest_path)
                             os.chmod(dest_path, 0o755)
                             import subprocess
+
                             sub_res = subprocess.run(
                                 [dest_path],
                                 cwd=dest_dir,
                                 env={**os.environ, "GNUKONTROLR_SERVICE_DIR": dest_dir},
                                 capture_output=True,
                                 text=True,
-                                timeout=300
+                                timeout=300,
                             )
                             if sub_res.returncode == 0:
-                                log.info("Installer script succeeded: %s", sub_res.stdout[:500])
+                                log.info("Installer script succeeded for %s", key)
                             else:
-                                log.error("Installer script failed (code %d): %s", sub_res.returncode, sub_res.stderr[:500])
-                                raise RuntimeError(f"Installer script failed: {sub_res.stderr[:300]}")
+                                log.error(
+                                    "Installer script failed (code %d) for %s",
+                                    sub_res.returncode,
+                                    key,
+                                )
+                                raise RuntimeError(
+                                    f"Installer script failed for {key} (exit {sub_res.returncode})"
+                                )
 
                         loaded_successfully = True
                 except Exception as ex:
-                    log.error("Failed to load/install from temporary location %s: %s", t_path, ex)
+                    log.error(
+                        "Failed to load/install from temporary location %s: %s",
+                        t_path,
+                        ex,
+                    )
                     if not is_docker:
                         raise ex
                 finally:
@@ -793,13 +1102,19 @@ async def enable_secondary_service(
                     timeout=300,
                 )
                 if pull_resp.status_code not in (200, 201):
-                    log.warning("Image pull returned %d for %s", pull_resp.status_code, entry["docker_image"])
+                    log.warning(
+                        "Image pull returned %d for %s",
+                        pull_resp.status_code,
+                        entry["docker_image"],
+                    )
 
         if is_docker:
             # Remove existing container with same name if any
             try:
                 with httpx.Client(timeout=10, verify=False) as client:
-                    client.delete(f"{DOCKER_API_URL}/containers/{container_name}?force=true")
+                    client.delete(
+                        f"{DOCKER_API_URL}/containers/{container_name}?force=true"
+                    )
             except Exception:
                 pass
 
@@ -816,10 +1131,16 @@ async def enable_secondary_service(
                 )
                 if resp.status_code not in (200, 201):
                     raise RuntimeError(f"Create failed: {resp.text[:300]}")
-                log.info("Container %s created: %s", container_name, resp.json())
+                log.info(
+                    "Container %s created (id: %s)",
+                    container_name,
+                    (resp.json() or {}).get("Id", "unknown"),
+                )
 
                 # Start the container
-                start_resp = client.post(f"{DOCKER_API_URL}/containers/{container_name}/start")
+                start_resp = client.post(
+                    f"{DOCKER_API_URL}/containers/{container_name}/start"
+                )
                 if start_resp.status_code not in (200, 204):
                     raise RuntimeError(f"Start failed: {start_resp.text[:300]}")
 
@@ -878,13 +1199,16 @@ async def disable_secondary_service(
         def _remove():
             import httpx
             from app.docker_client import DOCKER_API_URL
+
             with httpx.Client(timeout=30, verify=False) as client:
                 try:
                     client.post(f"{DOCKER_API_URL}/containers/{container_name}/stop")
                 except Exception:
                     pass
                 try:
-                    client.delete(f"{DOCKER_API_URL}/containers/{container_name}?force=true")
+                    client.delete(
+                        f"{DOCKER_API_URL}/containers/{container_name}?force=true"
+                    )
                 except Exception:
                     pass
 
@@ -896,7 +1220,11 @@ async def disable_secondary_service(
     svc.updated_at = datetime.now(timezone.utc)
     await db.commit()
 
-    return {"ok": True, "key": key, "message": f"{svc.name} disabled and container removed"}
+    return {
+        "ok": True,
+        "key": key,
+        "message": f"{svc.name} disabled and container removed",
+    }
 
 
 @router.post("/{key}/{action}")
@@ -925,6 +1253,7 @@ async def control_secondary_service(
     def _control():
         import httpx
         from app.docker_client import DOCKER_API_URL
+
         with httpx.Client(timeout=30, verify=False) as client:
             # For start, check if container exists
             if action == "start":
@@ -976,7 +1305,9 @@ async def configure_secondary_service(
     )
     svc = result.scalar_one_or_none()
     if not svc:
-        raise HTTPException(404, "Service not found — re-run GET /api/server/secondary first")
+        raise HTTPException(
+            404, "Service not found — re-run GET /api/server/secondary first"
+        )
 
     config = body.config or {}
     svc.config = json.dumps(config)
@@ -1007,6 +1338,7 @@ async def cache_secondary_service_image(
     def _pull_and_save():
         import httpx
         from app.docker_client import DOCKER_API_URL
+
         temp_path = f"/tmp/{key}_cache.tar"
 
         with httpx.Client(timeout=300, verify=False) as client:
@@ -1018,14 +1350,24 @@ async def cache_secondary_service_image(
                 timeout=300,
             )
             if pull_resp.status_code not in (200, 201):
-                log.warning("Image pull returned status %d for %s. Attempting local export...", pull_resp.status_code, image_name)
+                log.warning(
+                    "Image pull returned status %d for %s. Attempting local export...",
+                    pull_resp.status_code,
+                    image_name,
+                )
 
             # 2. Export to temporary tarball file
-            log.info("Exporting image %s to temporary location %s...", image_name, temp_path)
+            log.info(
+                "Exporting image %s to temporary location %s...", image_name, temp_path
+            )
             with open(temp_path, "wb") as f:
-                with client.stream("GET", f"{DOCKER_API_URL}/images/{image_name}/get", timeout=300) as r:
+                with client.stream(
+                    "GET", f"{DOCKER_API_URL}/images/{image_name}/get", timeout=300
+                ) as r:
                     if r.status_code not in (200, 201):
-                        raise RuntimeError(f"Failed to export image: status {r.status_code}")
+                        raise RuntimeError(
+                            f"Failed to export image: status {r.status_code}"
+                        )
                     for chunk in r.iter_bytes(chunk_size=8192):
                         f.write(chunk)
 

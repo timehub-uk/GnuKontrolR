@@ -24,6 +24,9 @@ build/
 *.crt
 acme.json
 /data/
+/backend/data/
+*.db
+*.sqlite3
 
 # Docker
 .dockerignore
@@ -62,3 +65,4 @@ frontend/.complexity-log.md
 frontend/.session-summary.md
 frontend/.project-structure.md
 frontend/.todos-report.md
+.env.keys

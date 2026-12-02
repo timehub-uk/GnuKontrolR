@@ -1,4 +1,5 @@
 """First-time setup wizard — status, completion, and cron creation."""
+
 import asyncio
 import base64
 import logging
@@ -54,7 +55,7 @@ def _remove_managed_block(crontab: str) -> str:
             end = i
             break
     if start != -1 and end != -1:
-        return "\n".join(lines[:start] + lines[end + 1:]).strip()
+        return "\n".join(lines[:start] + lines[end + 1 :]).strip()
     return crontab
 
 
@@ -81,6 +82,7 @@ async def _get_or_create_state(db: AsyncSession) -> SetupState:
 
 
 # ── Secrets Vault endpoints (security matrix) ─────────────────────────────
+
 
 @router.get("/secrets/vault")
 async def secrets_vault_status(
@@ -112,6 +114,7 @@ async def secrets_manifest(
 
 
 # ── Setup wizard status ────────────────────────────────────────────────────
+
 
 @router.get("/status")
 async def get_setup_status(
@@ -276,7 +279,10 @@ async def reset_setup(
     state.update_cron_set = False
     state.services_pruned = False
     await db.commit()
-    return {"ok": True, "message": "Setup wizard reset. It will show again on next page load."}
+    return {
+        "ok": True,
+        "message": "Setup wizard reset. It will show again on next page load.",
+    }
 
 
 _ENV_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env")
@@ -326,12 +332,15 @@ def _write_env(env: dict[str, str]) -> None:
         with os.fdopen(fd, "w") as f:
             f.writelines(lines)
     except PermissionError as exc:
-        log.warning("Cannot write .env at %s (%s) — key updated in memory only", _ENV_PATH, exc)
+        log.warning(
+            "Cannot write .env at %s (%s) — key updated in memory only", _ENV_PATH, exc
+        )
 
 
 async def _apply_password_rotation_task(new_pw: str) -> None:
     """Connect to MySQL and update root/webpanel and all domain databases' passwords."""
     from app.routers.docker_mgr import _MYSQL_PASSWORD
+
     old_root_pw = os.environ.get("MYSQL_ROOT_PASSWORD", _MYSQL_PASSWORD)
 
     # Try different passwords to see which one works
@@ -358,11 +367,20 @@ async def _apply_password_rotation_task(new_pw: str) -> None:
         try:
             rc, out = await exec_run(
                 "webpanel_mysql",
-                ["mysql", "-uroot", "-sN", "-e",
-                 "SELECT user FROM mysql.user WHERE user NOT IN ('root', 'mysql.sys', 'mysql.session', 'mysql.infoschema', 'webpanel', 'mariadb.sys')"],
+                [
+                    "mysql",
+                    "-uroot",
+                    "-sN",
+                    "-e",
+                    "SELECT user FROM mysql.user WHERE user NOT IN ('root', 'mysql.sys', 'mysql.session', 'mysql.infoschema', 'webpanel', 'mariadb.sys')",
+                ],
                 env={"MYSQL_PWD": working_pw},
             )
-            users = [line.strip() for line in out.splitlines() if line.strip()] if rc == 0 else []
+            users = (
+                [line.strip() for line in out.splitlines() if line.strip()]
+                if rc == 0
+                else []
+            )
         except Exception:
             users = []
 
@@ -385,17 +403,24 @@ async def _apply_password_rotation_task(new_pw: str) -> None:
                 env={"MYSQL_PWD": working_pw},
             )
         except Exception as e:
-            log.warning("MySQL password rotation failed: %s", e)
+            log.warning("MySQL password rotation failed: %s", type(e).__name__)
 
     # 2. Update Postgres
     try:
         await exec_run(
             "webpanel_postgres",
-            ["psql", "-U", "webpanel", "-d", "webpanel", "-c",
-             f"ALTER USER webpanel WITH PASSWORD '{new_pw}';"],
+            [
+                "psql",
+                "-U",
+                "webpanel",
+                "-d",
+                "webpanel",
+                "-c",
+                f"ALTER USER webpanel WITH PASSWORD '{new_pw}';",
+            ],
         )
     except Exception as e:
-        log.warning("Postgres password rotation failed: %s", e)
+        log.warning("Postgres password rotation failed: %s", type(e).__name__)
 
 
 @router.post("/rotate-secrets")
@@ -417,6 +442,7 @@ async def rotate_secrets(
         new_hash = hash_password(new_password)
         # Update only the current user's password
         from app.models.user import Role
+
         current.hashed_password = new_hash
         current.password_changed_at = datetime.now(timezone.utc)
         db.add(current)
@@ -450,7 +476,14 @@ async def rotate_secrets(
             except Exception:
                 pass
 
-            asyncio.create_task(_create_container_for_domain(domain.name, domain.php_version or "8.2", db, owner_email=domain.acme_email))
+            asyncio.create_task(
+                _create_container_for_domain(
+                    domain.name,
+                    domain.php_version or "8.2",
+                    db,
+                    owner_email=domain.acme_email,
+                )
+            )
 
         result["password_updated"] = True
 
@@ -471,27 +504,27 @@ _FILTER_DIR = Path("/etc/fail2ban/filter.d")
 
 _FILTERS: dict[str, str] = {
     "gnu-traefik": (
-        '[Definition]\n'
+        "[Definition]\n"
         'failregex = ^<HOST> - - \\S+ "\\w+ /[^"]*" (401|403) \\d+ ".*" ".*"$\n'
-        'ignoreregex =\n'
+        "ignoreregex =\n"
     ),
     "gnu-panel-api": (
-        '[Definition]\n'
+        "[Definition]\n"
         'failregex = ^.*?INFO:     <HOST>:\\d+ - "POST /api/auth/token HTTP/.*" 401\\b\n'
-        'ignoreregex =\n'
+        "ignoreregex =\n"
     ),
     "gnu-postfix": (
-        '[Definition]\n'
-        'failregex = ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL (LOGIN|PLAIN) authentication failed\\b\n'
-        '            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: lost connection after AUTH\\b\n'
-        '            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL authentication failed\\b\n'
-        'ignoreregex =\n'
+        "[Definition]\n"
+        "failregex = ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL (LOGIN|PLAIN) authentication failed\\b\n"
+        "            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: lost connection after AUTH\\b\n"
+        "            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL authentication failed\\b\n"
+        "ignoreregex =\n"
     ),
     "gnu-dovecot": (
-        '[Definition]\n'
-        'failregex = ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?(?:Authentication failed|aborted login|disconnected).*?\\[<HOST>\\]\\b\n'
-        '            ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?\\[<HOST>\\].*?(?:Authentication failed|aborted login|disconnected)\\b\n'
-        'ignoreregex =\n'
+        "[Definition]\n"
+        "failregex = ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?(?:Authentication failed|aborted login|disconnected).*?\\[<HOST>\\]\\b\n"
+        "            ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?\\[<HOST>\\].*?(?:Authentication failed|aborted login|disconnected)\\b\n"
+        "ignoreregex =\n"
     ),
 }
 
@@ -504,24 +537,56 @@ _ALLOWED_HOST_PATHS = (
 
 
 _JAILS_CONF: list[dict] = [
-    {"name": "sshd", "port": "ssh", "filter_name": "sshd", "logpath": "/var/log/auth.log",
-     "maxretry": 5, "findtime": 600, "bantime": 3600, "comment": "SSH brute-force protection"},
-    {"name": "gnu-traefik", "port": "http,https", "filter_name": "gnu-traefik",
-     "logpath": "/var/log/containers/webpanel_traefik.log",
-     "maxretry": 10, "findtime": 600, "bantime": 3600,
-     "comment": "Traefik unauthorized access (401/403)"},
-    {"name": "gnu-panel-api", "port": "http,https", "filter_name": "gnu-panel-api",
-     "logpath": "/var/log/containers/webpanel_api.log",
-     "maxretry": 5, "findtime": 300, "bantime": 7200,
-     "comment": "Panel API failed login attempts"},
-    {"name": "gnu-postfix", "port": "smtp,submission", "filter_name": "gnu-postfix",
-     "logpath": "/var/log/containers/webpanel_postfix.log",
-     "maxretry": 3, "findtime": 300, "bantime": 86400,
-     "comment": "Postfix SASL auth failures"},
-    {"name": "gnu-dovecot", "port": "imap,imaps,pop3,pop3s", "filter_name": "gnu-dovecot",
-     "logpath": "/var/log/containers/webpanel_dovecot.log",
-     "maxretry": 3, "findtime": 300, "bantime": 86400,
-     "comment": "Dovecot IMAP/POP3 auth failures"},
+    {
+        "name": "sshd",
+        "port": "ssh",
+        "filter_name": "sshd",
+        "logpath": "/var/log/auth.log",
+        "maxretry": 5,
+        "findtime": 600,
+        "bantime": 3600,
+        "comment": "SSH brute-force protection",
+    },
+    {
+        "name": "gnu-traefik",
+        "port": "http,https",
+        "filter_name": "gnu-traefik",
+        "logpath": "/var/log/containers/webpanel_traefik.log",
+        "maxretry": 10,
+        "findtime": 600,
+        "bantime": 3600,
+        "comment": "Traefik unauthorized access (401/403)",
+    },
+    {
+        "name": "gnu-panel-api",
+        "port": "http,https",
+        "filter_name": "gnu-panel-api",
+        "logpath": "/var/log/containers/webpanel_api.log",
+        "maxretry": 5,
+        "findtime": 300,
+        "bantime": 7200,
+        "comment": "Panel API failed login attempts",
+    },
+    {
+        "name": "gnu-postfix",
+        "port": "smtp,submission",
+        "filter_name": "gnu-postfix",
+        "logpath": "/var/log/containers/webpanel_postfix.log",
+        "maxretry": 3,
+        "findtime": 300,
+        "bantime": 86400,
+        "comment": "Postfix SASL auth failures",
+    },
+    {
+        "name": "gnu-dovecot",
+        "port": "imap,imaps,pop3,pop3s",
+        "filter_name": "gnu-dovecot",
+        "logpath": "/var/log/containers/webpanel_dovecot.log",
+        "maxretry": 3,
+        "findtime": 300,
+        "bantime": 86400,
+        "comment": "Dovecot IMAP/POP3 auth failures",
+    },
 ]
 
 _TAILER_SCRIPT_START = """#!/usr/bin/env bash
@@ -566,15 +631,15 @@ WantedBy=multi-user.target
 """
 
 _JAIL_DEFAULTS_CONF = (
-    '# GnuKontrolR fail2ban defaults — do not edit manually\n'
-    '[DEFAULT]\n'
-    'bantime = 3600\n'
-    'findtime = 600\n'
-    'maxretry = 5\n'
-    'banaction = nftables-multiport\n'
-    'banaction_allports = nftables-allports\n'
-    'ignoreip = 127.0.0.1/8 ::1 172.30.0.0/16\n'
-    'backend = auto\n'
+    "# GnuKontrolR fail2ban defaults — do not edit manually\n"
+    "[DEFAULT]\n"
+    "bantime = 3600\n"
+    "findtime = 600\n"
+    "maxretry = 5\n"
+    "banaction = nftables-multiport\n"
+    "banaction_allports = nftables-allports\n"
+    "ignoreip = 127.0.0.1/8 ::1 172.30.0.0/16\n"
+    "backend = auto\n"
 )
 
 
@@ -587,8 +652,11 @@ def _host_write(path: str, content: str) -> None:
     # C9: validate path is within allowed prefixes
     allowed = any(path.startswith(prefix) for prefix in _ALLOWED_HOST_PATHS)
     if not allowed:
-        log.error("Blocked _host_write to unauthorized path: %s (must be under %s)",
-                   path, ", ".join(_ALLOWED_HOST_PATHS))
+        log.error(
+            "Blocked _host_write to unauthorized path: %s (must be under %s)",
+            path,
+            ", ".join(_ALLOWED_HOST_PATHS),
+        )
         return
     # Block shell metacharacters in path
     for ch in ("'", ";", "`", "$", "|", "&", "(", ")", "\n"):
@@ -601,10 +669,20 @@ def _host_write(path: str, content: str) -> None:
     script = f"mkdir -p $(dirname '{hp}') && echo '{encoded}' | base64 -d > '{hp}' && chmod 644 '{hp}'"
     try:
         subprocess.run(
-            ["docker", "run", "--rm", "--privileged",
-             "-v", "/:/host", "alpine:latest",
-             "sh", "-c", script],
-            capture_output=True, timeout=60,
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--privileged",
+                "-v",
+                "/:/host",
+                "alpine:latest",
+                "sh",
+                "-c",
+                script,
+            ],
+            capture_output=True,
+            timeout=60,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
@@ -616,16 +694,35 @@ def _host_run(cmd: list[str]) -> None:
     for arg in cmd:
         for ch in ("'", ";", "`", "$", "|", "&", "(", ")", "\n"):
             if ch in arg:
-                log.error("Blocked _host_run with shell metacharacter in command arg: %s", arg)
+                log.error(
+                    "Blocked _host_run with shell metacharacter in command arg: %s", arg
+                )
                 return
     joined = " ".join(shlex.quote(c) for c in cmd)
     try:
         subprocess.run(
-            ["docker", "run", "--rm", "--privileged", "--pid=host",
-             "alpine:latest",
-             "nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--",
-             "sh", "-c", joined],
-            capture_output=True, timeout=60,
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--privileged",
+                "--pid=host",
+                "alpine:latest",
+                "nsenter",
+                "-t",
+                "1",
+                "-m",
+                "-u",
+                "-i",
+                "-n",
+                "-p",
+                "--",
+                "sh",
+                "-c",
+                joined,
+            ],
+            capture_output=True,
+            timeout=60,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
@@ -650,8 +747,14 @@ async def setup_fail2ban(
     _host_write("/etc/systemd/system/docker-log-tailers.service", _TAILER_SYSTEMD_UNIT)
 
     # 4. Make scripts executable + reload systemd + start tailers
-    _host_run(["chmod", "755", "/usr/local/bin/start-docker-log-tailers",
-               "/usr/local/bin/stop-docker-log-tailers"])
+    _host_run(
+        [
+            "chmod",
+            "755",
+            "/usr/local/bin/start-docker-log-tailers",
+            "/usr/local/bin/stop-docker-log-tailers",
+        ]
+    )
     _host_run(["systemctl", "daemon-reload"])
     _host_run(["systemctl", "enable", "docker-log-tailers"])
     _host_run(["systemctl", "start", "docker-log-tailers"])
@@ -674,14 +777,22 @@ async def setup_fail2ban(
     _host_run(["systemctl", "restart", "fail2ban"])
 
     # 6. Create jail records in DB if they don't already exist
-    existing = {j.name for j in (await db.execute(select(Fail2banJail))).scalars().all()}
+    existing = {
+        j.name for j in (await db.execute(select(Fail2banJail))).scalars().all()
+    }
     created = []
     for cfg in _JAILS_CONF:
         if cfg["name"] not in existing:
             jail = Fail2banJail(
-                name=cfg["name"], port=cfg["port"], filter_name=cfg["filter_name"],
-                logpath=cfg["logpath"], maxretry=cfg["maxretry"], findtime=cfg["findtime"],
-                bantime=cfg["bantime"], comment=cfg["comment"], enabled=True,
+                name=cfg["name"],
+                port=cfg["port"],
+                filter_name=cfg["filter_name"],
+                logpath=cfg["logpath"],
+                maxretry=cfg["maxretry"],
+                findtime=cfg["findtime"],
+                bantime=cfg["bantime"],
+                comment=cfg["comment"],
+                enabled=True,
             )
             db.add(jail)
             await db.commit()

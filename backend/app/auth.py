@@ -1,4 +1,5 @@
 """JWT authentication and password hashing."""
+
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -16,35 +17,55 @@ from app.database import get_db
 from app.models.user import User, Role
 from app.cache import get_redis
 
-_DEFAULT_KEY   = "change-me-in-production-use-32-char-secret"
-SECRET_KEY     = os.environ.get("SECRET_KEY", _DEFAULT_KEY)
+_DEFAULT_KEY = "change-me-in-production-use-32-char-secret"
+SECRET_KEY = os.environ.get("SECRET_KEY", _DEFAULT_KEY)
 _IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").lower() == "production"
+
+# Known-weak signing keys that must never be used, even as compose/env fallbacks.
+# docker-compose.yml supplies `change_me_in_production` as a fallback, which is a
+# different string from _DEFAULT_KEY — reject BOTH (and any obvious placeholder).
+_WEAK_KEYS = {"change-me-in-production-use-32-char-secret", "change_me_in_production"}
+
+
+def _is_weak_signing_key(key: str) -> bool:
+    kl = key.lower()
+    return (
+        key in _WEAK_KEYS
+        or "changeme" in kl
+        or "change_me" in kl
+        or "change-me" in kl
+        or len(key) < 32
+    )
+
+
 import logging as _log
-if SECRET_KEY == _DEFAULT_KEY:
+
+if _is_weak_signing_key(SECRET_KEY):
     if _IS_PRODUCTION:
         _log.getLogger("webpanel").critical(
-            "FATAL: SECRET_KEY is the default value in a production environment. "
-            "Set a strong random SECRET_KEY before starting."
+            "FATAL: SECRET_KEY is a weak/default value in a production environment. "
+            "Set a strong random SECRET_KEY (>=32 chars) before starting."
         )
-        raise SystemExit("Refusing to start with default SECRET_KEY in production.")
+        raise SystemExit("Refusing to start with a weak SECRET_KEY in production.")
     else:
         _log.getLogger("webpanel").warning(
-            "SECURITY: SECRET_KEY is set to the default value. "
+            "SECURITY: SECRET_KEY is a weak/default value. "
             "Set a strong random SECRET_KEY before deploying to production."
         )
-ALGORITHM       = "HS256"
-ACCESS_EXPIRE   = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
-REFRESH_EXPIRE  = int(os.environ.get("REFRESH_TOKEN_EXPIRE_DAYS", 7))
-COOKIE_DOMAIN   = os.environ.get("PANEL_DOMAIN", None)
-COOKIE_SECURE   = _IS_PRODUCTION
-ACCESS_COOKIE   = "access_token"
-REFRESH_COOKIE  = "refresh_token"
+ALGORITHM = "HS256"
+ACCESS_EXPIRE = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
+REFRESH_EXPIRE = int(os.environ.get("REFRESH_TOKEN_EXPIRE_DAYS", 7))
+COOKIE_DOMAIN = os.environ.get("PANEL_DOMAIN", None)
+COOKIE_SECURE = _IS_PRODUCTION
+ACCESS_COOKIE = "access_token"
+REFRESH_COOKIE = "refresh_token"
 
-pwd_context    = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme  = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
 
 # ── Password helpers ──────────────────────────────────────────────
+
 
 def hash_password(plain: str) -> str:
     return pwd_context.hash(plain)
@@ -59,11 +80,11 @@ def validate_password_strength(password: str) -> Optional[str]:
     Returns an error message if invalid, None if valid."""
     if len(password) < 12:
         return "Password must be at least 12 characters long"
-    if not re.search(r'[A-Z]', password):
+    if not re.search(r"[A-Z]", password):
         return "Password must contain at least one uppercase letter"
-    if not re.search(r'[a-z]', password):
+    if not re.search(r"[a-z]", password):
         return "Password must contain at least one lowercase letter"
-    if not re.search(r'[0-9]', password):
+    if not re.search(r"[0-9]", password):
         return "Password must contain at least one digit"
     if not re.search(r'[!@#$%^&*()_+\-=\[\]{};:\'",.<>/?\\|`~]', password):
         return "Password must contain at least one special character"
@@ -71,6 +92,7 @@ def validate_password_strength(password: str) -> Optional[str]:
 
 
 # ── Token helpers ─────────────────────────────────────────────────
+
 
 def create_token(data: dict, expires_delta: timedelta) -> str:
     payload = {**data, "exp": datetime.now(timezone.utc) + expires_delta}
@@ -100,6 +122,7 @@ def create_mfa_token(user_id: int) -> str:
 
 
 # ── Current user dependency ───────────────────────────────────────
+
 
 async def get_current_user(
     token: str = Depends(oauth2_scheme),
@@ -142,16 +165,18 @@ async def get_current_user(
 
 def require_role(*roles: Role):
     """Dependency factory: raise 403 if user lacks required role."""
+
     async def _check(current: User = Depends(get_current_user)) -> User:
         if current.role not in roles:
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return current
+
     return _check
 
 
 require_superadmin = require_role(Role.superadmin)
-require_admin      = require_role(Role.superadmin, Role.admin)
-require_reseller   = require_role(Role.superadmin, Role.admin, Role.reseller)
+require_admin = require_role(Role.superadmin, Role.admin)
+require_reseller = require_role(Role.superadmin, Role.admin, Role.reseller)
 
 
 async def get_current_user_query(
@@ -213,7 +238,10 @@ async def get_user_password(db: AsyncSession, user_id: int = 1) -> str:
 
 # ── httpOnly cookie helpers ─────────────────────────────────────────────
 
-def set_tokens_in_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+
+def set_tokens_in_cookies(
+    response: Response, access_token: str, refresh_token: str
+) -> None:
     """Set httpOnly, SameSite=Strict cookies for access and refresh tokens.
 
     These cookies are invisible to JavaScript, preventing XSS-based token theft.
@@ -221,11 +249,11 @@ def set_tokens_in_cookies(response: Response, access_token: str, refresh_token: 
     the response body) while the httpOnly cookie serves as a secure fallback
     for page-load session recovery via GET /api/auth/session.
     """
-    max_age_access  = ACCESS_EXPIRE * 60
+    max_age_access = ACCESS_EXPIRE * 60
     max_age_refresh = REFRESH_EXPIRE * 24 * 3600
 
     for name, token, max_age in (
-        (ACCESS_COOKIE,  access_token,  max_age_access),
+        (ACCESS_COOKIE, access_token, max_age_access),
         (REFRESH_COOKIE, refresh_token, max_age_refresh),
     ):
         response.set_cookie(
@@ -254,7 +282,9 @@ def clear_auth_cookies(response: Response) -> None:
         )
 
 
-def get_token_from_cookie(request: Request, cookie_name: str = ACCESS_COOKIE) -> Optional[str]:
+def get_token_from_cookie(
+    request: Request, cookie_name: str = ACCESS_COOKIE
+) -> Optional[str]:
     """Extract a token from an httpOnly cookie (fallback if no Authorization header)."""
     return request.cookies.get(cookie_name)
 

@@ -1,0 +1,71 @@
+{
+  "verdict": "SHIP WITH FIXES",
+  "date": "2026-12-02",
+  "personalData": true,
+  "fixesApplied": true,
+  "findings": [
+    {
+      "title": "Known JWT signing-key fallback is not rejected",
+      "severity": "high",
+      "status": "open",
+      "location": "docker-compose.yml:427",
+      "note": "Compose supplies a fixed SECRET_KEY fallback, while backend/app/auth.py:19-29 rejects a different sentinel. A deployment missing SECRET_KEY can accept tokens signed with the known configured key. Require a strong configured key and fail startup on placeholders."
+    },
+    {
+      "title": "Historical PowerDNS credential detections",
+      "severity": "high",
+      "status": "accepted",
+      "location": "docker/powerdns/pdns.conf:11",
+      "note": "Gitleaks found five historical API-key detections and a documentation curl-auth example at docker/powerdns/README.md:31. Rotate the credential and obtain user confirmation before any destructive history rewrite. The release-gate currently counts accepted high findings as open."
+    },
+    {
+      "title": "Default installer mode bypasses production encryption enforcement",
+      "severity": "medium",
+      "status": "open",
+      "location": "setup.sh:437",
+      "note": "The generated environment omits ENVIRONMENT; docker-compose.yml:430 defaults it to development. This skips database.py's production SQLCipher fail-closed check and production-only cookie/HSTS settings. Provision production mode and all required SQLCipher dependencies/keys in the installer."
+    },
+    {
+      "title": "Production quick installer lacks required encryption configuration",
+      "severity": "medium",
+      "status": "open",
+      "location": "get.sh:146",
+      "note": "The installer sets ENVIRONMENT=production but does not generate DB_ENCRYPTION_KEY or ENCRYPTION_SALT; requirements.txt also lacks sqlcipher3. The backend therefore refuses startup. Provision the keys and SQLCipher runtime dependency before enabling production mode."
+    },
+    {
+      "title": "Encryption backfill omits previously plaintext sensitive columns",
+      "severity": "medium",
+      "status": "open",
+      "location": "backend/app/migrations.py:34",
+      "note": "The migration handles user identifiers and domains.acme_email only. It does not backfill existing consent IP/user-agent values, AI activity messages, or domain container API tokens now declared encrypted. Existing rows can remain plaintext unless whole-database SQLCipher is active; add and verify an idempotent backfill."
+    },
+    {
+      "title": "Tracked database and credential artifact require data classification",
+      "severity": "medium",
+      "status": "open",
+      "location": "backend/data/webpanel.db",
+      "note": "Git tracks backend/data/webpanel.db and backend/data/user_password.enc. The database header is not ordinary SQLite format, so plaintext exposure is unconfirmed; contents and key status were not inspected. Confirm classification and remove runtime data from tracking/history as appropriate, with user approval for destructive history cleanup."
+    },
+    {
+      "title": "PQ key helper cannot persist under the configured read-only secrets mount",
+      "severity": "medium",
+      "status": "open",
+      "location": "backend/app/crypto_core.py:187",
+      "note": "The helper writes under /run/secrets, while docker-compose.yml:425 mounts that path read-only; write failure is caught and a fresh in-memory key is returned. No production call site was found. If used to wrap persistent data, restarts make prior ciphertext undecryptable. Provide protected writable persistence and fail closed before use."
+    },
+    {
+      "title": "AI provider credentials use a separate legacy Fernet path",
+      "severity": "medium",
+      "status": "open",
+      "location": "backend/app/routers/ai.py:33",
+      "note": "AI provider API keys remain on a separate Fernet/SHA-256 derivation and plain Text column (backend/app/models/ai_provider.py:23), outside crypto_core and without field-context binding. Migrate or explicitly document and test this credential-specific path."
+    },
+    {
+      "title": "Immutable-bytes zeroization only overwrites a copy",
+      "severity": "low",
+      "status": "open",
+      "location": "backend/app/crypto_core.py:213",
+      "note": "The bytes branch uses from_buffer_copy, then overwrites that copy; the original immutable bytes are unchanged. No callers were found. Restrict zeroization to mutable buffers and avoid claiming immutable bytes are erased."
+    }
+  ]
+}

@@ -4,9 +4,8 @@
 Port 22
 Protocol 2
 
-# Host keys — ED25519 preferred (strongest), RSA as fallback
+# Host keys — ED25519 only (no RSA)
 HostKey /etc/ssh/ssh_host_ed25519_key
-HostKey /etc/ssh/ssh_host_rsa_key
 
 # ── Authentication ────────────────────────────────────────────────────────────
 PermitRootLogin no

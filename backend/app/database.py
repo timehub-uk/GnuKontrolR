@@ -5,10 +5,11 @@ import os
 import re
 import sys
 
-# Optional at-rest encryption via SQLCipher.
+# At-rest encryption via SQLCipher (mandatory in production).
 # Set DB_ENCRYPTION_KEY in .env to enable. Requires sqlcipher3 (pip install sqlcipher3).
-# Falls back to plain SQLite with a warning if the key is unset or sqlcipher3 unavailable.
+# Production fails CLOSED: refuses to start with a plaintext database.
 _DB_ENCRYPTION_KEY = os.environ.get("DB_ENCRYPTION_KEY", "").strip()
+_IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").lower() == "production"
 
 _SQLCIPHER_AVAILABLE = False
 if _DB_ENCRYPTION_KEY:
@@ -20,8 +21,18 @@ if _DB_ENCRYPTION_KEY:
         _SQLCIPHER_AVAILABLE = True
         log_msg = "Database at-rest encryption ENABLED (SQLCipher)."
     except ImportError:
-        log_msg = "DB_ENCRYPTION_KEY is set but sqlcipher3 is not installed. Falling back to plain SQLite."
+        if _IS_PRODUCTION:
+            raise SystemExit(
+                "FATAL: DB_ENCRYPTION_KEY is set but sqlcipher3 is not installed. "
+                "Refusing to start with a plaintext database in production."
+            )
+        log_msg = "DB_ENCRYPTION_KEY is set but sqlcipher3 is not installed. Falling back to plain SQLite (dev only)."
 else:
+    if _IS_PRODUCTION:
+        raise SystemExit(
+            "FATAL: DB_ENCRYPTION_KEY is not set in production. "
+            "Refusing to start with a plaintext database."
+        )
     log_msg = None
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -53,7 +64,7 @@ if _DB_ENCRYPTION_KEY and _SQLCIPHER_AVAILABLE:
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlcipher_key(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
-        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39)*2)
+        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39) * 2)
         cursor.execute("PRAGMA key = '" + safe_key + "'")
         cursor.close()
 
@@ -75,25 +86,81 @@ class Base(DeclarativeBase):
     pass
 
 
-from sqlalchemy.types import TypeDecorator, String
-from app.encrypt import encrypt_field, decrypt_field
+from sqlalchemy.types import TypeDecorator, String, Text
+from app.encrypt import encrypt_field, decrypt_field, blind_index
 
 
 class EncryptedString(TypeDecorator):
-    """Automatically encrypt string fields at rest using Fernet."""
+    """Automatically encrypt string fields at rest using AES-256-GCM.
+
+    *context* (optional) is an AAD binding tag (e.g. ``users.email``) that ties
+    each ciphertext to its column, preventing cross-field ciphertext swapping.
+    """
 
     impl = String
     cache_ok = True
 
+    def __init__(self, *args, context: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.context = context
+
     def process_bind_param(self, value, dialect):
         if value is not None:
-            return encrypt_field(value)
+            return encrypt_field(value, context=self.context)
         return value
 
     def process_result_value(self, value, dialect):
         if value is not None:
-            return decrypt_field(value)
+            return decrypt_field(value, context=self.context)
         return value
+
+
+class LargeEncryptedText(TypeDecorator):
+    """Like :class:`EncryptedString` but backed by TEXT for large payloads
+    (e.g. AI activity log messages)."""
+
+    impl = Text
+    cache_ok = True
+
+    def __init__(self, *args, context: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.context = context
+
+    def process_bind_param(self, value, dialect):
+        if value is not None:
+            return encrypt_field(value, context=self.context)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None:
+            return decrypt_field(value, context=self.context)
+        return value
+
+
+class BlindIndexString(TypeDecorator):
+    """Stores a keyed-HMAC pseudonym of the value for equality/lookup.
+
+    One-way: the plaintext is never recoverable from the stored value. Use for
+    columns that must be queried by exact value (login username, email
+    uniqueness) without persisting the plaintext.
+    """
+
+    impl = String
+    cache_ok = True
+
+    def __init__(self, *args, lowercase: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.lowercase = lowercase
+
+    def process_bind_param(self, value, dialect):
+        if value is None or value == "":
+            return None
+        if isinstance(value, str) and value.startswith("bidx:"):
+            return value  # already hashed
+        return blind_index(value, lowercase=self.lowercase)
+
+    def process_result_value(self, value, dialect):
+        return value  # one-way hash; no reverse
 
 
 async def get_db():
@@ -179,3 +246,8 @@ async def init_db():
         await conn.execute(text("PRAGMA busy_timeout=5000"))
         await conn.run_sync(Base.metadata.create_all)
         await _run_column_migrations(conn)
+
+        # Backfill at-rest encryption + blind indexes for pre-existing rows.
+        from app.migrations import run_data_migrations
+
+        await run_data_migrations(conn)

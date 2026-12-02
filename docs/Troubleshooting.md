@@ -151,5 +151,5 @@ Ensure certificates are in PEM format and include the full chain:
 ```bash
 # Validate PEM
 openssl x509 -in cert.pem -text -noout
-openssl rsa -in key.pem -check
+openssl pkey -in key.pem -check
 ```

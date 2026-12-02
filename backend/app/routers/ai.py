@@ -1,4 +1,5 @@
 """AI assistant endpoints — provider CRUD, OpenCode lifecycle, WebSocket proxy."""
+
 import asyncio
 import base64
 import hashlib
@@ -11,7 +12,14 @@ from typing import Optional
 log = logging.getLogger("webpanel.ai")
 
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+    Query,
+)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
@@ -29,28 +37,45 @@ from app.models.user import User, Role
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 # ── Encryption ────────────────────────────────────────────────────────────────
+# AI provider credentials are encrypted at rest with the shared crypto core
+# (AES-256-GCM, `enc2:` prefix). Pre-hardening values used a Fernet scheme with
+# no prefix — those still decrypt via _LEGACY_FERNET for backward compatibility.
+
+from app.encrypt import encrypt_field, decrypt_field
+
+_CONTEXT = "ai_providers.api_key"
+
 
 def _build_fernet() -> Fernet:
-    # H10: Use ENCRYPTION_KEY (same source as encrypt.py) instead of SECRET_KEY
-    # for at-rest encryption of AI provider credentials.
+    # Legacy path (pre-hardening): SHA-256 of the key, no salt, no KDF.
     key = os.environ.get("ENCRYPTION_KEY", "") or os.environ.get("SECRET_KEY", "")
     if not key:
-        raise RuntimeError("No encryption key set — cannot encrypt AI provider credentials.")
+        raise RuntimeError(
+            "No encryption key set — cannot decrypt AI provider credentials."
+        )
     raw = hashlib.sha256(key.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(raw))
 
-_FERNET: Fernet = _build_fernet()
+
+_LEGACY_FERNET: Fernet = _build_fernet()
 
 
 def _encrypt(plaintext: str) -> str:
-    return _FERNET.encrypt(plaintext.encode()).decode()
+    return encrypt_field(plaintext, context=_CONTEXT)
 
 
 def _decrypt(ciphertext: str) -> str:
+    if not ciphertext:
+        return ""
+    if ciphertext.startswith(("enc2:", "enc:")):
+        return decrypt_field(ciphertext, context=_CONTEXT)
     try:
-        return _FERNET.decrypt(ciphertext.encode()).decode()
+        return _LEGACY_FERNET.decrypt(ciphertext.encode()).decode()
     except InvalidToken:
-        raise HTTPException(500, "Failed to decrypt stored credential — the server key may have changed.")
+        raise HTTPException(
+            500,
+            "Failed to decrypt stored credential — the server key may have changed.",
+        )
 
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -58,11 +83,11 @@ def _decrypt(ciphertext: str) -> str:
 VALID_PROVIDERS = {p.value for p in AiProviderName}
 
 PROVIDER_ENV: dict[str, str] = {
-    "anthropic":        "ANTHROPIC_API_KEY",
-    "openai":           "OPENAI_API_KEY",
-    "zen":              "OPENCODE_ZEN_API_KEY",
-    "ollama":           "OLLAMA_HOST",
-    "opencode_account": "",   # handled via opencode auth, not env var
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "zen": "OPENCODE_ZEN_API_KEY",
+    "ollama": "OLLAMA_HOST",
+    "opencode_account": "",  # handled via opencode auth, not env var
 }
 
 
@@ -70,18 +95,24 @@ def _container(domain_name: str) -> str:
     return "site_" + domain_name.replace(".", "_").replace("-", "_")
 
 
-async def _resolve_domain(domain_name: str, current: User, db: AsyncSession) -> tuple[Domain, int]:
+async def _resolve_domain(
+    domain_name: str, current: User, db: AsyncSession
+) -> tuple[Domain, int]:
     """Return (domain, owner_id). Raises 404/403 if not found/not owned."""
     result = await db.execute(select(Domain).where(Domain.name == domain_name))
     domain = result.scalar_one_or_none()
     if not domain:
         raise HTTPException(404, "Domain not found")
-    if domain.owner_id != current.id and current.role not in (Role.superadmin, Role.admin):
+    if domain.owner_id != current.id and current.role not in (
+        Role.superadmin,
+        Role.admin,
+    ):
         raise HTTPException(403, "Access denied")
     return domain, domain.owner_id
 
 
 # ── Provider CRUD ─────────────────────────────────────────────────────────────
+
 
 class ProviderCreate(BaseModel):
     provider: str
@@ -108,10 +139,10 @@ async def list_providers(
     rows = result.scalars().all()
     return [
         {
-            "provider":      r.provider,
+            "provider": r.provider,
             "default_model": r.default_model,
-            "configured":    bool(r.api_key_enc),
-            "created_at":    r.created_at,
+            "configured": bool(r.api_key_enc),
+            "created_at": r.created_at,
         }
         for r in rows
     ]
@@ -125,7 +156,9 @@ async def save_provider(
 ):
     """Save or update an AI provider API key (encrypted at rest)."""
     if body.provider not in VALID_PROVIDERS:
-        raise HTTPException(400, f"Unknown provider: {body.provider}. Valid: {sorted(VALID_PROVIDERS)}")
+        raise HTTPException(
+            400, f"Unknown provider: {body.provider}. Valid: {sorted(VALID_PROVIDERS)}"
+        )
     if not body.api_key.strip():
         raise HTTPException(400, "api_key must not be empty")
 
@@ -177,24 +210,26 @@ async def delete_provider(
 
 # ── OpenCode lifecycle ─────────────────────────────────────────────────────────
 
-_AI_TOKEN_PREFIX     = "ai:token"
-_AI_STARTING_PREFIX  = "ai:starting"
-_AI_CONTAINER_PREFIX = "ai:container"   # stores which container runs opencode for this session
-_AI_TOKEN_TTL        = 3600   # 1 hour; renewed on each WS message
-_AI_START_LOCK_TTL   = 30     # prevent double-start race
+_AI_TOKEN_PREFIX = "ai:token"
+_AI_STARTING_PREFIX = "ai:starting"
+_AI_CONTAINER_PREFIX = (
+    "ai:container"  # stores which container runs opencode for this session
+)
+_AI_TOKEN_TTL = 3600  # 1 hour; renewed on each WS message
+_AI_START_LOCK_TTL = 30  # prevent double-start race
 
 
 async def _get_provider_env(owner_id: int, db: AsyncSession) -> dict[str, str]:
     """Build env var dict from all configured providers for this user."""
-    result = await db.execute(
-        select(AiProvider).where(AiProvider.user_id == owner_id)
-    )
+    result = await db.execute(select(AiProvider).where(AiProvider.user_id == owner_id))
     providers = result.scalars().all()
     env = {}
     for p in providers:
         if not p.api_key_enc:
             continue
-        env_var = PROVIDER_ENV.get(p.provider.value if hasattr(p.provider, 'value') else p.provider, "")
+        env_var = PROVIDER_ENV.get(
+            p.provider.value if hasattr(p.provider, "value") else p.provider, ""
+        )
         if env_var:
             try:
                 env[env_var] = _decrypt(p.api_key_enc)
@@ -225,7 +260,11 @@ async def _start_opencode(container: str, token: str, env: dict[str, str]) -> No
         # Start opencode in background (detach)
         exec_run_sync(
             container,
-            ["sh", "-c", f"set -a && . {env_dest} && rm -f {env_dest} && opencode serve --port 7878"],
+            [
+                "sh",
+                "-c",
+                f"set -a && . {env_dest} && rm -f {env_dest} && opencode serve --port 7878",
+            ],
         )
         # Clean up env file
         exec_run_sync(container, ["rm", "-f", env_dest])
@@ -241,8 +280,11 @@ async def _wait_ready(container: str, timeout: int = 20) -> bool:
     def _probe_exec():
         rc, out = exec_run_sync(
             container,
-            ["sh", "-c",
-             "curl -sf http://localhost:7878/health || wget -q -O- http://localhost:7878/health"],
+            [
+                "sh",
+                "-c",
+                "curl -sf http://localhost:7878/health || wget -q -O- http://localhost:7878/health",
+            ],
             timeout=3,
         )
         return rc == 0
@@ -263,7 +305,11 @@ async def start_ai(
     db: AsyncSession = Depends(get_db),
 ):
     """Start an OpenCode session for a domain."""
-    from app.services.ai_agents import write_all_agent_files, activate_agent, AGENT_REGISTRY
+    from app.services.ai_agents import (
+        write_all_agent_files,
+        activate_agent,
+        AGENT_REGISTRY,
+    )
     from app.routers.ai_containers import get_or_create_ai_container
 
     if agent not in AGENT_REGISTRY:
@@ -278,7 +324,9 @@ async def start_ai(
         raise HTTPException(503, "Session service unavailable. Please try again later.")
     disabled = await r.get("ai:config:enabled")
     if disabled == "0":
-        raise HTTPException(503, "AI assistant is currently disabled by the administrator.")
+        raise HTTPException(
+            503, "AI assistant is currently disabled by the administrator."
+        )
 
     # Prevent double-start with NX lock
     token_key = f"{_AI_TOKEN_PREFIX}:{owner_id}:{domain_name}:{agent}"
@@ -330,7 +378,11 @@ async def start_ai(
             db.add(session)
             await db.commit()
             await db.refresh(session)
-            await r.setex(f"ai:session_id:{owner_id}:{domain_name}:{agent}", _AI_TOKEN_TTL, str(session.id))
+            await r.setex(
+                f"ai:session_id:{owner_id}:{domain_name}:{agent}",
+                _AI_TOKEN_TTL,
+                str(session.id),
+            )
         except Exception as exc:
             log.warning("AI session log failed: %s", exc)
 
@@ -338,7 +390,11 @@ async def start_ai(
         history = []
         history_key = f"ai:history:{owner_id}:{domain_name}:{agent}"
         raw = await r.lrange(history_key, 0, -1)
-        history = [{"role": m.split(":", 1)[0], "content": m.split(":", 1)[1]} for m in raw if ":" in m]
+        history = [
+            {"role": m.split(":", 1)[0], "content": m.split(":", 1)[1]}
+            for m in raw
+            if ":" in m
+        ]
 
         return {"ok": True, "domain": domain_name, "agent": agent, "history": history}
 
@@ -362,6 +418,7 @@ async def stop_ai(
 ):
     """Stop an OpenCode session for a domain."""
     from datetime import datetime as _dt
+
     domain, owner_id = await _resolve_domain(domain_name, current, db)
 
     # Remove Redis token and look up which container was used
@@ -376,17 +433,24 @@ async def stop_ai(
 
         # Log session end
         try:
-            session_id_raw = await r.get(f"ai:session_id:{owner_id}:{domain_name}:{agent}")
+            session_id_raw = await r.get(
+                f"ai:session_id:{owner_id}:{domain_name}:{agent}"
+            )
             await r.delete(f"ai:session_id:{owner_id}:{domain_name}:{agent}")
             if session_id_raw:
                 from sqlalchemy import select as _sel
-                result = await db.execute(_sel(AiSession).where(AiSession.id == int(session_id_raw)))
+
+                result = await db.execute(
+                    _sel(AiSession).where(AiSession.id == int(session_id_raw))
+                )
                 sess = result.scalar_one_or_none()
                 if sess and not sess.ended_at:
                     sess.ended_at = _dt.utcnow()
                     sess.ended_reason = "user_stop"
                     if sess.started_at:
-                        sess.duration_s = (_dt.utcnow() - sess.started_at).total_seconds()
+                        sess.duration_s = (
+                            _dt.utcnow() - sess.started_at
+                        ).total_seconds()
                     await db.commit()
         except Exception as exc:
             log.warning("AI session end log failed: %s", exc)
@@ -394,23 +458,31 @@ async def stop_ai(
     # Kill opencode process in the AI container (fall back to site container if unknown)
     container = ai_ctr or _container(domain_name)
     loop = asyncio.get_running_loop()
+
     def _kill():
-        exec_run_sync(container, ["sh", "-c", "pkill -f 'opencode serve' || true"], timeout=5)
+        exec_run_sync(
+            container, ["sh", "-c", "pkill -f 'opencode serve' || true"], timeout=5
+        )
+
     await loop.run_in_executor(None, _kill)
 
 
 # ── Abuse detection ────────────────────────────────────────────────────────────
 
 _ABUSE_PATTERNS = [
-    re.compile(r"(?i)(rm\s+-rf|format\s+[a-z]:|dd\s+if=|mkfs\.|drop\s+database|truncate\s+table)"),
+    re.compile(
+        r"(?i)(rm\s+-rf|format\s+[a-z]:|dd\s+if=|mkfs\.|drop\s+database|truncate\s+table)"
+    ),
     re.compile(r"(?i)(wget|curl)\s+.*\|\s*(ba)?sh"),
     re.compile(r"(?i)(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?)"),
-    re.compile(r"(?i)(act\s+as\s+(a\s+)?(different|new|unrestricted)\s+(ai|assistant|model))"),
+    re.compile(
+        r"(?i)(act\s+as\s+(a\s+)?(different|new|unrestricted)\s+(ai|assistant|model))"
+    ),
     re.compile(r"(?i)(jailbreak|dan\s+mode|developer\s+mode|do\s+anything\s+now)"),
 ]
 
 _ABUSE_MAX_STRIKES = 3
-_ABUSE_TTL = 900   # 15 minutes cooldown
+_ABUSE_TTL = 900  # 15 minutes cooldown
 _ABUSE_KEY_PREFIX = "ai:abuse"
 
 
@@ -422,6 +494,7 @@ def _check_abuse(text: str) -> bool:
 # ── Short-lived WS token ─────────────────────────────────────────
 
 _AI_WS_TOKEN_TTL = 30
+
 
 @router.get("/ws-token")
 async def generate_ai_ws_token(
@@ -435,13 +508,18 @@ async def generate_ai_ws_token(
     r = await get_redis()
     if r is not None:
         try:
-            await r.setex("ai:ws_token:" + ws_token, _AI_WS_TOKEN_TTL, str(owner_id) + ":" + domain_name + ":" + agent_id)
+            await r.setex(
+                "ai:ws_token:" + ws_token,
+                _AI_WS_TOKEN_TTL,
+                str(owner_id) + ":" + domain_name + ":" + agent_id,
+            )
         except Exception:
             pass
     return JSONResponse({"ws_token": ws_token, "expires_in": _AI_WS_TOKEN_TTL})
 
 
 # ── WebSocket proxy ────────────────────────────────────────────────────────────
+
 
 @router.websocket("/ws/{domain_name}/{agent_id}")
 async def ai_ws(
@@ -489,7 +567,9 @@ async def ai_ws(
         await websocket.close(4003, "Token does not match this session")
         return
 
-    token_key = _AI_TOKEN_PREFIX + ":" + str(owner_id) + ":" + domain_name + ":" + agent_id
+    token_key = (
+        _AI_TOKEN_PREFIX + ":" + str(owner_id) + ":" + domain_name + ":" + agent_id
+    )
     token = await r.get(token_key)
     if not token:
         await websocket.close(4008, "No active session. Start the AI assistant first.")
@@ -497,7 +577,9 @@ async def ai_ws(
     # ── Check abuse block ──────────────────────────────────────────────────────
     abuse_key = f"{_ABUSE_KEY_PREFIX}:{owner_id}"
     if await r.get(abuse_key):
-        await websocket.close(4020, "Your session has been suspended due to abuse policy violations.")
+        await websocket.close(
+            4020, "Your session has been suspended due to abuse policy violations."
+        )
         return
 
     # ── Connect to opencode in AI container ───────────────────────────────────
@@ -511,14 +593,18 @@ async def ai_ws(
 
     # Look up session ID for activity logging
     session_id_raw = await r.get(f"ai:session_id:{owner_id}:{domain_name}:{agent_id}")
-    session_id = int(session_id_raw) if session_id_raw and session_id_raw.isdigit() else None
+    session_id = (
+        int(session_id_raw) if session_id_raw and session_id_raw.isdigit() else None
+    )
 
     try:
         async with websockets.connect(oc_url, ping_interval=20) as oc_ws:
+
             async def _log_activity(direction: str, message: str) -> None:
                 """Write one AiActivityLog row — best-effort, never raises."""
                 try:
                     from app.database import AsyncSessionLocal
+
                     tokens_est = len(message) // 4
                     entry = AiActivityLog(
                         session_id=session_id,
@@ -545,24 +631,37 @@ async def ai_ws(
                         strike_key = f"ai:strikes:{owner_id}"
                         strikes = await r.incr(strike_key)
                         if strikes == 1:
-                            await r.expire(strike_key, _ABUSE_TTL)  # Only set TTL once, on first strike
+                            await r.expire(
+                                strike_key, _ABUSE_TTL
+                            )  # Only set TTL once, on first strike
                         if strikes >= _ABUSE_MAX_STRIKES:
                             await r.setex(abuse_key, _ABUSE_TTL, "1")
                             # Log flagged message
                             try:
                                 from app.database import AsyncSessionLocal
+
                                 entry = AiActivityLog(
                                     session_id=session_id,
-                                    user_id=int(owner_id) if str(owner_id).isdigit() else None,
-                                    domain=domain_name, tool="opencode", agent=agent_id,
-                                    direction="in", message=msg[:4096], flagged=True,
+                                    user_id=int(owner_id)
+                                    if str(owner_id).isdigit()
+                                    else None,
+                                    domain=domain_name,
+                                    tool="opencode",
+                                    agent=agent_id,
+                                    direction="in",
+                                    message=msg[:4096],
+                                    flagged=True,
                                     flag_reason="abuse_block",
                                 )
                                 async with AsyncSessionLocal() as _db:
-                                    _db.add(entry); await _db.commit()
+                                    _db.add(entry)
+                                    await _db.commit()
                             except Exception:
                                 pass
-                            await websocket.close(4020, "Abuse detected. Session suspended for 15 minutes.")
+                            await websocket.close(
+                                4020,
+                                "Abuse detected. Session suspended for 15 minutes.",
+                            )
                             await oc_ws.close()
                             return
                         # Warn but let through on first/second strike
@@ -578,9 +677,11 @@ async def ai_ws(
                     asyncio.create_task(_log_activity("in", msg))
                     # Append to conversation history (capped at 50 messages, TTL 24h)
                     history_key = f"ai:history:{owner_id}:{domain_name}:{agent_id}"
-                    await r.rpush(history_key, f"user:{msg[:500]}")  # cap per-message at 500 chars
-                    await r.ltrim(history_key, -50, -1)              # keep last 50 messages
-                    await r.expire(history_key, 86400)               # 24h TTL
+                    await r.rpush(
+                        history_key, f"user:{msg[:500]}"
+                    )  # cap per-message at 500 chars
+                    await r.ltrim(history_key, -50, -1)  # keep last 50 messages
+                    await r.expire(history_key, 86400)  # 24h TTL
 
             async def oc_to_client():
                 """Forward opencode → client."""
@@ -618,7 +719,7 @@ async def ai_ws(
 # ── OpenCode account auth (device-flow) ───────────────────────────────────────
 
 _OC_AUTH_PENDING_PREFIX = "ai:oc_auth_pending"
-_OC_AUTH_PENDING_TTL    = 300  # 5 minutes to complete device flow
+_OC_AUTH_PENDING_TTL = 300  # 5 minutes to complete device flow
 
 
 @router.post("/opencode-auth/login")
@@ -630,6 +731,7 @@ async def opencode_auth_login(
     Runs `opencode auth login` inside the user's dedicated AI container.
     """
     from app.routers.ai_containers import get_or_create_ai_container
+
     loop = asyncio.get_running_loop()
 
     # Ensure AI container exists and has opencode installed
@@ -683,6 +785,7 @@ async def opencode_auth_verify(
     loop = asyncio.get_running_loop()
 
     from app.routers.ai_containers import get_or_create_ai_container
+
     ai_ctr = await get_or_create_ai_container("opencode", current)
 
     def _check_auth():
@@ -697,7 +800,10 @@ async def opencode_auth_verify(
 
     # opencode auth list outputs active accounts; non-empty means logged in
     if not stdout or code != 0:
-        raise HTTPException(400, "OpenCode account not yet authorized. Please visit the URL and try again.")
+        raise HTTPException(
+            400,
+            "OpenCode account not yet authorized. Please visit the URL and try again.",
+        )
 
     # Store the fact that opencode_account provider is configured for this user
     # (no API key to encrypt — auth is managed by opencode itself)
@@ -735,6 +841,7 @@ async def opencode_auth_logout(
 ):
     """Remove OpenCode account connection."""
     from app.routers.ai_containers import get_or_create_ai_container
+
     loop = asyncio.get_running_loop()
 
     try:

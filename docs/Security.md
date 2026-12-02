@@ -98,10 +98,20 @@ These are stored in `.env` (permissions 600).
 
 ## Encryption at Rest
 
-- Field-level Fernet (AES-128-CBC + HMAC-SHA256) for all PII fields
-- AI provider credentials encrypted with separate Fernet key
-- Encryption key derived via PBKDF2 (600k iterations) from `ENCRYPTION_KEY`/`SECRET_KEY`
+- Field-level **AES-256-GCM** (authenticated, FIPS-approvable) for all PII fields, with per-field AAD context binding
+- Legacy Fernet (`enc:`) values still decrypt for backward compatibility; new writes use `enc2:` (AES-256-GCM)
+- Keyed-HMAC **blind indexes** for `username`/`email` so login and uniqueness work without persisting plaintext
+- Post-quantum hybrid (**ML-KEM-768 + X25519**, HPKE `KEM.MLKEM768_X25519`) wraps backup/DEK keys for quantum forward-secrecy
+- Keys derived via PBKDF2-HMAC-SHA512 (1.2M iterations) → HKDF-SHA512 subkeys from `ENCRYPTION_KEY`/`SECRET_KEY`
 - `ENCRYPTION_SALT` required in production (no hardcoded fallback)
+- SQLCipher whole-database encryption **mandatory in production** (`DB_ENCRYPTION_KEY`); fails closed (no plaintext SQLite fallback)
+- AI provider credentials and AI activity-log messages encrypted at rest
+
+## Asymmetric keys (RSA removed)
+
+- SSH host keys: **Ed25519 only** (RSA removed)
+- TLS: **ECDSA / Ed25519** ciphers (RSA suites removed)
+- DKIM: RSA-2048 retained **only** for RFC 6376 mail interop (documented exception)
 
 ## WebSocket Security
 

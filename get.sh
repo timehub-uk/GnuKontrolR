@@ -11,30 +11,41 @@ REPO_URL="https://github.com/timehub-uk/GnuKontrolR.git"
 # ─── Bootstrap: if not running from inside the install dir, clone first ──────
 # When piped from curl, $0 is "bash" — not a path to a file in the repo.
 if [[ "$0" != "$INSTALL_DIR/get.sh" ]]; then
-  [[ $EUID -eq 0 ]] || { echo "Run as root: curl ... | sudo bash"; exit 1; }
-  command -v git  &>/dev/null || { apt-get update -qq && apt-get install -y -qq git; }
-  command -v curl &>/dev/null || { apt-get update -qq && apt-get install -y -qq curl; }
-  if [[ -d "$INSTALL_DIR/.git" ]]; then
-    echo "Updating existing install at $INSTALL_DIR..."
-    git -C "$INSTALL_DIR" pull --ff-only
-  else
-    echo "Cloning GnuKontrolR to $INSTALL_DIR..."
-    mkdir -p "$(dirname "$INSTALL_DIR")"
-    git clone "$REPO_URL" "$INSTALL_DIR"
-  fi
-  exec bash "$INSTALL_DIR/get.sh"
+	[[ $EUID -eq 0 ]] || {
+		echo "Run as root: curl ... | sudo bash"
+		exit 1
+	}
+	command -v git &>/dev/null || { apt-get update -qq && apt-get install -y -qq git; }
+	command -v curl &>/dev/null || { apt-get update -qq && apt-get install -y -qq curl; }
+	if [[ -d "$INSTALL_DIR/.git" ]]; then
+		echo "Updating existing install at $INSTALL_DIR..."
+		git -C "$INSTALL_DIR" pull --ff-only
+	else
+		echo "Cloning GnuKontrolR to $INSTALL_DIR..."
+		mkdir -p "$(dirname "$INSTALL_DIR")"
+		git clone "$REPO_URL" "$INSTALL_DIR"
+	fi
+	exec bash "$INSTALL_DIR/get.sh"
 fi
 
 # ─── Running from inside the repo — safe to enable strict mode ───────────────
 set -euo pipefail
 
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
 
-info()    { echo -e "${CYAN}[INFO]${NC}  $*"; }
-ok()      { echo -e "${GREEN}[OK]${NC}    $*"; }
-warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-die()     { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
-header()  { echo -e "\n${BOLD}${CYAN}▶ $*${NC}"; }
+info() { echo -e "${CYAN}[INFO]${NC}  $*"; }
+ok() { echo -e "${GREEN}[OK]${NC}    $*"; }
+warn() { echo -e "${YELLOW}[WARN]${NC}  $*"; }
+die() {
+	echo -e "${RED}[ERROR]${NC} $*" >&2
+	exit 1
+}
+header() { echo -e "\n${BOLD}${CYAN}▶ $*${NC}"; }
 
 MIN_DOCKER="24.0"
 MIN_COMPOSE="2.20"
@@ -58,31 +69,34 @@ echo -e "${NC}"
 # ─── OS check ────────────────────────────────────────────────────────────────
 header "Checking system"
 if [[ -f /etc/os-release ]]; then
-  . /etc/os-release
-  info "Detected OS: $PRETTY_NAME"
-  case "$ID" in
-    ubuntu|debian) PKG=apt ;;
-    centos|rhel|fedora|rocky|almalinux) PKG=dnf ;;
-    *) warn "Untested OS '$ID' — proceeding anyway"; PKG=apt ;;
-  esac
+	. /etc/os-release
+	info "Detected OS: $PRETTY_NAME"
+	case "$ID" in
+	ubuntu | debian) PKG=apt ;;
+	centos | rhel | fedora | rocky | almalinux) PKG=dnf ;;
+	*)
+		warn "Untested OS '$ID' — proceeding anyway"
+		PKG=apt
+		;;
+	esac
 else
-  die "Cannot detect OS. /etc/os-release not found."
+	die "Cannot detect OS. /etc/os-release not found."
 fi
 
 # ─── Dependency checks ───────────────────────────────────────────────────────
 header "Checking dependencies"
 
 need_pkg() {
-  local cmd=$1 pkg=${2:-$1}
-  if ! command -v "$cmd" &>/dev/null; then
-    warn "$cmd not found — installing..."
-    if [[ $PKG == apt ]]; then
-      apt-get update -qq && apt-get install -y -qq "$pkg"
-    else
-      dnf install -y "$pkg"
-    fi
-  fi
-  ok "$cmd is available"
+	local cmd=$1 pkg=${2:-$1}
+	if ! command -v "$cmd" &>/dev/null; then
+		warn "$cmd not found — installing..."
+		if [[ $PKG == apt ]]; then
+			apt-get update -qq && apt-get install -y -qq "$pkg"
+		else
+			dnf install -y "$pkg"
+		fi
+	fi
+	ok "$cmd is available"
 }
 
 need_pkg curl
@@ -92,21 +106,21 @@ need_pkg python3
 
 # Docker
 if ! command -v docker &>/dev/null; then
-  warn "Docker not found — installing via get.docker.com..."
-  curl -fsSL https://get.docker.com | sh
-  systemctl enable --now docker
+	warn "Docker not found — installing via get.docker.com..."
+	curl -fsSL https://get.docker.com | sh
+	systemctl enable --now docker
 fi
 DOCKER_VER=$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo "0")
 ok "Docker $DOCKER_VER"
 
 # Docker Compose (plugin)
 if ! docker compose version &>/dev/null; then
-  warn "Docker Compose plugin not found — installing..."
-  if [[ $PKG == apt ]]; then
-    apt-get install -y -qq docker-compose-plugin
-  else
-    dnf install -y docker-compose-plugin
-  fi
+	warn "Docker Compose plugin not found — installing..."
+	if [[ $PKG == apt ]]; then
+		apt-get install -y -qq docker-compose-plugin
+	else
+		dnf install -y docker-compose-plugin
+	fi
 fi
 ok "Docker Compose $(docker compose version --short 2>/dev/null)"
 
@@ -114,11 +128,11 @@ ok "Docker Compose $(docker compose version --short 2>/dev/null)"
 header "Setting up files"
 
 if [[ -d "$INSTALL_DIR/.git" ]]; then
-  info "Existing installation found at $INSTALL_DIR — pulling latest..."
-  git -C "$INSTALL_DIR" pull --ff-only
+	info "Existing installation found at $INSTALL_DIR — pulling latest..."
+	git -C "$INSTALL_DIR" pull --ff-only
 else
-  info "Cloning to $INSTALL_DIR..."
-  git clone "$REPO_URL" "$INSTALL_DIR"
+	info "Cloning to $INSTALL_DIR..."
+	git clone "$REPO_URL" "$INSTALL_DIR"
 fi
 ok "Files ready at $INSTALL_DIR"
 
@@ -128,22 +142,22 @@ cd "$INSTALL_DIR"
 header "Configuring environment"
 
 if [[ -f .env ]]; then
-  warn ".env already exists — skipping generation (delete it to regenerate)"
+	warn ".env already exists — skipping generation (delete it to regenerate)"
 else
-  info "Generating secure .env..."
+	info "Generating secure .env..."
 
-  gen_secret() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 48; }
+	gen_secret() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 48; }
 
-  # Interactive prompts — read from /dev/tty so they work when piped from curl
-  exec 3</dev/tty
-  read -rp "  Panel domain (e.g. panel.example.com): " PANEL_DOMAIN <&3
-  read -rp "  Mail hostname (e.g. mail.example.com): " MAIL_HOST <&3
-  read -rp "  Let's Encrypt email: " ACME_EMAIL <&3
-  read -rp "  Timezone [UTC]: " TZ_INPUT <&3
-  exec 3<&-
-  TZ_INPUT="${TZ_INPUT:-UTC}"
+	# Interactive prompts — read from /dev/tty so they work when piped from curl
+	exec 3</dev/tty
+	read -rp "  Panel domain (e.g. panel.example.com): " PANEL_DOMAIN <&3
+	read -rp "  Mail hostname (e.g. mail.example.com): " MAIL_HOST <&3
+	read -rp "  Let's Encrypt email: " ACME_EMAIL <&3
+	read -rp "  Timezone [UTC]: " TZ_INPUT <&3
+	exec 3<&-
+	TZ_INPUT="${TZ_INPUT:-UTC}"
 
-  cat > .env <<ENVEOF
+	cat >.env <<ENVEOF
 # Generated by get.sh on $(date -u +"%Y-%m-%d %H:%M UTC")
 
 # ── Panel ────────────────────────────────────────────────────────────────────
@@ -151,6 +165,9 @@ SECRET_KEY=$(gen_secret)
 CONTAINER_API_TOKEN=$(gen_secret)
 PANEL_DOMAIN=${PANEL_DOMAIN}
 ENVIRONMENT=production
+ENCRYPTION_KEY=$(gen_secret)
+ENCRYPTION_SALT=$(gen_secret | head -c 64)
+DB_ENCRYPTION_KEY=$(gen_secret | head -c 64)
 PANEL_ORIGIN=https://${PANEL_DOMAIN}
 
 # ── MySQL ────────────────────────────────────────────────────────────────────
@@ -181,24 +198,24 @@ TZ=${TZ_INPUT}
 DOCKER_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo "984")
 ENVEOF
 
-  chmod 600 .env
-  ok ".env written (secrets auto-generated)"
+	chmod 600 .env
+	ok ".env written (secrets auto-generated)"
 fi
 
 # ─── Build frontend ──────────────────────────────────────────────────────────
 header "Building frontend"
 
 if command -v node &>/dev/null; then
-  cd frontend
-  info "Installing npm packages..."
-  npm ci --silent
-  info "Building React app..."
-  npm run build --silent
-  cd ..
-  ok "Frontend built → frontend/dist/"
+	cd frontend
+	info "Installing npm packages..."
+	npm ci --silent
+	info "Building React app..."
+	npm run build --silent
+	cd ..
+	ok "Frontend built → frontend/dist/"
 else
-  warn "Node.js not found — skipping frontend build. Run manually:"
-  warn "  cd $INSTALL_DIR/frontend && npm ci && npm run build"
+	warn "Node.js not found — skipping frontend build. Run manually:"
+	warn "  cd $INSTALL_DIR/frontend && npm ci && npm run build"
 fi
 
 # ─── Start stack ─────────────────────────────────────────────────────────────
@@ -211,15 +228,18 @@ ok "All services started"
 
 # ─── Wait for API ─────────────────────────────────────────────────────────────
 header "Waiting for panel API"
-MAX=30; i=0
+MAX=30
+i=0
 until curl -sf http://localhost:8000/api/health &>/dev/null || [[ $i -ge $MAX ]]; do
-  echo -n "."; sleep 2; ((i++))
+	echo -n "."
+	sleep 2
+	((i++))
 done
 echo
 if [[ $i -ge $MAX ]]; then
-  warn "API not responding yet — check: docker compose logs webpanel"
+	warn "API not responding yet — check: docker compose logs webpanel"
 else
-  ok "API is up"
+	ok "API is up"
 fi
 
 # ─── Create admin user ───────────────────────────────────────────────────────
@@ -229,8 +249,10 @@ exec 3</dev/tty
 read -rp "  Admin username [admin]: " ADMIN_USER <&3
 ADMIN_USER="${ADMIN_USER:-admin}"
 read -rp "  Admin email: " ADMIN_EMAIL <&3
-read -rsp "  Admin password: " ADMIN_PASS <&3; echo
-read -rsp "  Confirm password: " ADMIN_PASS2 <&3; echo
+read -rsp "  Admin password: " ADMIN_PASS <&3
+echo
+read -rsp "  Confirm password: " ADMIN_PASS2 <&3
+echo
 exec 3<&-
 [[ "$ADMIN_PASS" == "$ADMIN_PASS2" ]] || die "Passwords do not match"
 [[ -n "$ADMIN_EMAIL" ]] || die "Admin email is required"
@@ -284,17 +306,17 @@ echo ""
 PANEL_URL="https://${PANEL_DOMAIN_VAL:-localhost}"
 
 open_browser() {
-  # Try common browser launchers in order
-  for cmd in xdg-open open sensible-browser gnome-open x-www-browser; do
-    if command -v "$cmd" &>/dev/null; then
-      info "Opening $PANEL_URL in browser..."
-      nohup "$cmd" "$PANEL_URL" &>/dev/null &
-      return 0
-    fi
-  done
-  # No GUI browser available (headless server) — print instructions instead
-  warn "No graphical browser detected."
-  info "Open this URL in your browser: ${CYAN}${PANEL_URL}${NC}"
+	# Try common browser launchers in order
+	for cmd in xdg-open open sensible-browser gnome-open x-www-browser; do
+		if command -v "$cmd" &>/dev/null; then
+			info "Opening $PANEL_URL in browser..."
+			nohup "$cmd" "$PANEL_URL" &>/dev/null &
+			return 0
+		fi
+	done
+	# No GUI browser available (headless server) — print instructions instead
+	warn "No graphical browser detected."
+	info "Open this URL in your browser: ${CYAN}${PANEL_URL}${NC}"
 }
 
 open_browser
