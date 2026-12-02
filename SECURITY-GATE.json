@@ -1,9 +1,15 @@
 {
   "verdict": "SHIP WITH FIXES",
-  "date": "2026-12-02T12:32:00+00:00",
+  "date": "2026-12-02T12:36:00+00:00",
   "personalData": true,
   "fixesApplied": true,
   "findings": [
+    {
+      "severity": "low",
+      "where": "backend/app/crypto_core.py (create/restore_password_backup); backend/app/routers/setup.py /backup-key,/restore-key; frontend SetupWizard.jsx BackupKeyPanel",
+      "issue": "Password-encrypted secrets backup (.key): AES-256-GCM keyed by PBKDF2-HMAC-SHA256, base64-encoded. Superadmin-only endpoints; reuse the already-reviewed crypto primitives and _read_env/_write_env. No new attack surface.",
+      "status": "fixed"
+    },
     {
       "severity": "high",
       "where": "backend/app/auth.py:30-40; backend/app/encrypt.py:50-76; backend/app/database.py:17-19; backend/app/http_client.py:17-29",
