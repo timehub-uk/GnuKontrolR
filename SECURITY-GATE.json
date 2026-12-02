@@ -1,50 +1,130 @@
 {
-  "verdict": "SHIP WITH FIXES",
-  "date": "2026-12-02",
+  "verdict": "BLOCK",
+  "date": "2026-12-02T12:12:21+00:00",
   "personalData": true,
   "fixesApplied": true,
   "findings": [
     {
-      "title": "Public template keys pass production weak-key validation",
       "severity": "high",
-      "status": "open",
-      "location": ".env.example:4",
-      "note": "README.md:60 directs users to copy .env.example. It sets ENVIRONMENT=production and public fixed values for SECRET_KEY, ENCRYPTION_KEY, ENCRYPTION_SALT and DB_ENCRYPTION_KEY. auth.py:30-49 does not recognize the change_this placeholder; production startup accepts it, enabling token forgery and defeating at-rest key secrecy if the template is used unchanged. Reject template placeholders and validate key strength for every key."
+      "where": "README.md:60; .env.example:4,11; backend/app/auth.py:30-38,99-106,151-157",
+      "issue": "The documented copy flow supplies a fixed 35-character SECRET_KEY placeholder while ENVIRONMENT is production. The validator rejects change_me/change-me/changeme and keys shorter than 32 characters, but not this placeholder. Anyone knowing the published sample can forge an access JWT for a known user ID. Fix: reject all template placeholders and refuse production startup until a unique strong key is set.",
+      "status": "open"
     },
     {
-      "title": "Historical PowerDNS credential detections",
       "severity": "high",
-      "status": "accepted",
-      "location": "docker/powerdns/pdns.conf:11",
-      "note": "An earlier scan found five historical API-key detections and a documentation curl-auth example at docker/powerdns/README.md:31. The latest scan found no leaks in the currently reachable history; commit reachability changed during this review. Rotation and a user-confirmed history rewrite were not verified or attempted. The release-gate counts accepted high findings as open."
-    },
-    {
-      "title": "Existing plaintext SQLite database has no SQLCipher conversion path",
-      "severity": "medium",
+      "where": "Snyk Code scan 2026-12-02 (39 High results; examples: backend/app/cli.py:865, backend/app/docker_client.py:239, backend/app/routers/domains.py:563, docker/site-template/container_api.py:388)",
+      "issue": "UNCONFIRMED: the focused pass did not adjudicate every high-severity dataflow. The scan reports path-traversal sinks and disabled TLS verification. A MITM against an HTTPS-configured Docker API endpoint may alter API traffic when verification is disabled; filesystem findings require proving whether validation or canonical-path containment can be bypassed.",
       "status": "open",
-      "location": "backend/app/database.py:61",
-      "note": "The installer backfills DB_ENCRYPTION_KEY for upgrades, while startup applies PRAGMA key before schema migrations. No plaintext-to-encrypted SQLCipher export was found. UNCONFIRMED for existing installations: test upgrade from a plaintext database; add a verified, backed-up encryption migration or explicit safe upgrade path."
+      "note": "Triage each result; settle with local tests using traversal/symlink inputs and an HTTPS test endpoint with an untrusted CA, then remediate or document evidence-based false positives."
     },
     {
-      "title": "Tracked database and credential artifact require data classification",
+      "severity": "high",
+      "where": "backend/app/auth.py:24-49",
+      "issue": "The known change_me production fallback is now rejected before production startup.",
+      "status": "fixed"
+    },
+    {
+      "severity": "high",
+      "where": "docker/powerdns/README.md:32; reachable git history",
+      "issue": "The exposed PowerDNS key material and hard-coded curl example were removed; the documentation now uses the PDNS_API_KEY variable.",
+      "status": "fixed",
+      "note": "The required gitleaks history scan covered 168 commits and reported no leaks found. Credential rotation/revocation was not independently verified."
+    },
+    {
       "severity": "medium",
-      "status": "open",
-      "location": "backend/data/webpanel.db",
-      "note": "Git tracks backend/data/webpanel.db and backend/data/user_password.enc. The database header is not ordinary SQLite format, so plaintext exposure is unconfirmed; contents and key status were not inspected. Confirm classification and remove runtime data from tracking/history as appropriate, with user approval for destructive history cleanup."
+      "where": "docker-compose.yml:430,433",
+      "issue": "Compose now defaults ENVIRONMENT to production and forwards DB_ENCRYPTION_KEY to the backend.",
+      "status": "fixed"
     },
     {
-      "title": "PQ key helper cannot persist under the configured read-only secrets mount",
       "severity": "medium",
-      "status": "open",
-      "location": "backend/app/crypto_core.py:187",
-      "note": "The helper writes under /run/secrets, while docker-compose.yml:425 mounts that path read-only; write failure is caught and a fresh in-memory key is returned. No production call site was found. If used to wrap persistent data, restarts make prior ciphertext undecryptable. Provide protected writable persistence and fail closed before use."
+      "where": "setup.sh:468-471,511-529; get.sh:164-170; backend/requirements.txt:9",
+      "issue": "Installers provision production mode and the required encryption keys; SQLCipher dependency is declared.",
+      "status": "fixed"
     },
     {
-      "title": "Legacy non-null blind indexes may remain stale",
+      "severity": "medium",
+      "where": "backend/app/migrations.py:59-147",
+      "issue": "Migrations now backfill consent IP/user-agent, AI activity messages and domain container tokens; blind-index backfill is independent of encryption state.",
+      "status": "fixed"
+    },
+    {
+      "severity": "medium",
+      "where": ".gitignore:27; backend/data/webpanel.db; backend/data/user_password.enc",
+      "issue": "Runtime database and credential artifacts are ignored and neither artifact is tracked.",
+      "status": "fixed"
+    },
+    {
       "severity": "low",
-      "status": "open",
-      "location": "backend/app/migrations.py:76",
-      "note": "Current ORM writes recompute username/email hashes, but migration backfills only NULL hashes. UNCONFIRMED: accounts renamed under an earlier listener may retain stale non-null hashes and fail lookup. Test legacy rows by comparing their stored index to the index of the decrypted identifier; repair mismatches."
+      "where": "backend/app/crypto_core.py:212-219",
+      "issue": "zeroize now accepts and overwrites mutable bytearray only; the misleading immutable-bytes copy branch is gone.",
+      "status": "fixed"
+    },
+    {
+      "severity": "medium",
+      "where": "backend/requirements.txt:9",
+      "issue": "The SQLCipher runtime dependency is declared as sqlcipher3>=0.6.5.",
+      "status": "fixed"
+    },
+    {
+      "severity": "low",
+      "where": "backend/app/models/user.py:120-129",
+      "issue": "The before_update blind-index event recomputes username_hash and email_hash unconditionally.",
+      "status": "fixed"
+    },
+    {
+      "severity": "medium",
+      "where": "backend/app/routers/ai.py:40-68",
+      "issue": "New AI provider credentials use the shared context-bound encryption path; legacy Fernet handling remains read compatibility only.",
+      "status": "fixed"
+    },
+    {
+      "severity": "medium",
+      "where": "backend/scripts/convert-db-to-sqlcipher.sh:24-58",
+      "issue": "The plaintext SQLite conversion path exists, backs up the original before conversion, and uses sqlcipher_export.",
+      "status": "fixed",
+      "note": "The script requires the sqlcipher CLI; actual target-image availability is not verified."
+    },
+    {
+      "severity": "medium",
+      "where": ".env; .env.keys; .gitignore:21",
+      "issue": "Application secret entries in the local dotenvx environment are encrypted; .env.keys is ignored and untracked. DOTENV_PUBLIC_KEY is the expected public metadata exception.",
+      "status": "fixed"
+    },
+    {
+      "severity": "medium",
+      "where": "backend/app/crypto_core.py:45-48,186-208; docker-compose.yml:425",
+      "issue": "The latent PQ keypair helper defaults under a read-only /run/secrets mount, catches persistence failure and returns an in-memory key. No production call site was found.",
+      "status": "accepted",
+      "note": "If used to wrap persistent ciphertext, restart can make it undecryptable. Before use, provide protected writable persistence and fail closed."
+    },
+    {
+      "severity": "medium",
+      "where": "docker/site-template/container_api.py:3017,3040-3051,3064; backend/scripts/convert-db-to-sqlcipher.sh:37-39",
+      "issue": "Backup archives and the pre-conversion database backup are unencrypted and may contain personal data, configuration or database contents.",
+      "status": "accepted",
+      "note": "Protect/encrypt backups and securely remove plaintext conversion backups after verification."
+    },
+    {
+      "severity": "medium",
+      "where": "backend/Dockerfile:20-44; backend/requirements.txt:9",
+      "issue": "UNCONFIRMED: SQLCipher CLI/runtime linkage in the production image was not verified.",
+      "status": "accepted",
+      "note": "Build the production image and verify sqlcipher3 imports and PRAGMA cipher_version before relying on database-at-rest encryption."
+    },
+    {
+      "severity": "low",
+      "where": "backend/app/migrations.py:76-85",
+      "issue": "UNCONFIRMED: migrations fill missing blind indexes but do not repair a hypothetical stale non-null index left by pre-fix updates.",
+      "status": "accepted",
+      "note": "Compare stored indexes with indexes of decrypted identifiers in a controlled migration test; repair any mismatch."
+    },
+    {
+      "severity": "medium",
+      "where": "docker/powerdns/pdns.conf:11 (historical exposure)",
+      "issue": "UNCONFIRMED: credential rotation/revocation after the historical PowerDNS key exposure was not verified; purging Git history does not revoke copies already obtained.",
+      "status": "accepted",
+      "note": "Confirm rotation with the service owner without testing against production from this pass."
     }
   ]
 }
