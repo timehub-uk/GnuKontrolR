@@ -3,6 +3,7 @@ Proxy to individual container internal APIs (port 9000).
 Allows the main panel to communicate with each domain container
 over the internal webpanel_net Docker network.
 """
+
 import os
 import httpx
 from app.http_client import panel_client
@@ -39,22 +40,24 @@ async def _assert_domain_access(domain: str, user: User, db: AsyncSession) -> st
     Returns the per-domain container API token for use when proxying requests.
     """
     # H9: Look up the domain to get its unique container API token
-    result = await db.execute(
-        select(Domain).where(Domain.name == domain)
-    )
+    result = await db.execute(select(Domain).where(Domain.name == domain))
     domain_row = result.scalar_one_or_none()
     if not domain_row:
         raise HTTPException(404, "Domain not found")
-    if user.role not in (Role.superadmin, Role.admin) and domain_row.owner_id != user.id:
+    if (
+        user.role not in (Role.superadmin, Role.admin)
+        and domain_row.owner_id != user.id
+    ):
         raise HTTPException(403, "Access denied: domain not owned by you")
-    # Return per-domain token if available, fall back to global CONTAINER_API_TOKEN
-    return domain_row.container_api_token or CONTAINER_API_TOKEN
+    # Per-domain token only — never fall back to the shared global token (that
+    # would let a legacy container authenticate with the same shared secret).
+    return domain_row.container_api_token or ""
 
 
 async def _proxy_get(url: str, token: str = "") -> dict:
     """Proxy a GET request to a container API. Uses the given token if provided,
     otherwise falls back to the global CONTAINER_API_TOKEN."""
-    bearer = token or CONTAINER_API_TOKEN
+    bearer = token
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with panel_client(timeout=10, verify=_TLS_VERIFY) as client:
         try:
@@ -72,7 +75,7 @@ async def _proxy_get(url: str, token: str = "") -> dict:
 async def _proxy_post(url: str, body: dict, token: str = "") -> dict:
     """Proxy a POST request to a container API. Uses the given token if provided,
     otherwise falls back to the global CONTAINER_API_TOKEN."""
-    bearer = token or CONTAINER_API_TOKEN
+    bearer = token
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with panel_client(timeout=30, verify=_TLS_VERIFY) as client:
         try:
@@ -86,19 +89,25 @@ async def _proxy_post(url: str, body: dict, token: str = "") -> dict:
 
 
 @router.get("/{domain}/health")
-async def container_health(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_health(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     token = await _assert_domain_access(domain, user, db)
     return await _proxy_get(_container_api_url(domain, "/health"), token=token)
 
 
 @router.get("/{domain}/info")
-async def container_info(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_info(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     token = await _assert_domain_access(domain, user, db)
     return await _proxy_get(_container_api_url(domain, "/info"), token=token)
 
 
 @router.get("/{domain}/services")
-async def container_services(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_services(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     token = await _assert_domain_access(domain, user, db)
     return await _proxy_get(_container_api_url(domain, "/services"), token=token)
 
@@ -127,7 +136,7 @@ async def container_service_action(
 async def container_files(
     domain: str,
     path: str = "",
-    area: str = "public",   # public | uploads | private
+    area: str = "public",  # public | uploads | private
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -135,7 +144,9 @@ async def container_files(
     token = await _assert_domain_access(domain, user, db)
     area = area if area in ("public", "uploads", "private") else "public"
     qs = f"?path={path}" if path else ""
-    return await _proxy_get(_container_api_url(domain, f"/files/{area}{qs}"), token=token)
+    return await _proxy_get(
+        _container_api_url(domain, f"/files/{area}{qs}"), token=token
+    )
 
 
 class FileWriteBody(BaseModel):
@@ -154,7 +165,9 @@ async def container_file_read(
     """Read a text file's content (≤ 512 KB)."""
     token = await _assert_domain_access(domain, user, db)
     area = area if area in ("public", "uploads", "private") else "public"
-    return await _proxy_get(_container_api_url(domain, f"/files/{area}/read?path={path}"), token=token)
+    return await _proxy_get(
+        _container_api_url(domain, f"/files/{area}/read?path={path}"), token=token
+    )
 
 
 @router.post("/{domain}/files/write")
@@ -186,7 +199,7 @@ async def container_file_delete(
     """Delete a file or directory."""
     token = await _assert_domain_access(domain, user, db)
     area = area if area in ("public", "uploads", "private") else "public"
-    bearer = token or CONTAINER_API_TOKEN
+    bearer = token
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
         try:
@@ -236,7 +249,7 @@ async def container_file_upload(
     token = await _assert_domain_access(domain, user, db)
     if area not in ("public", "uploads", "private"):
         area = "public"
-    bearer = token or CONTAINER_API_TOKEN
+    bearer = token
     auth_headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     body = await request.body()
     content_type = request.headers.get("content-type", "multipart/form-data")
@@ -264,16 +277,29 @@ class ExecBody(BaseModel):
 
 
 @router.post("/{domain}/exec")
-async def container_exec(domain: str, body: ExecBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_exec(
+    domain: str,
+    body: ExecBody,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Run a whitelisted command inside the container (admin only)."""
     token = await _assert_domain_access(domain, user, db)
-    return await _proxy_post(_container_api_url(domain, "/exec"), {"command": body.command}, token=token)
+    return await _proxy_post(
+        _container_api_url(domain, "/exec"), {"command": body.command}, token=token
+    )
 
 
 # ── Config backup / restore proxy ─────────────────────────────────────────────
 
+
 @router.get("/{domain}/backups/{area}")
-async def container_list_backups(domain: str, area: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_list_backups(
+    domain: str,
+    area: str,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """List rolling config snapshots for a given area (nginx/php/env/ssl)."""
     token = await _assert_domain_access(domain, user, db)
     return await _proxy_get(_container_api_url(domain, f"/backups/{area}"), token=token)
@@ -296,6 +322,7 @@ async def container_restore_backup(
     token = await _assert_domain_access(domain, user, db)
     # H13: Verify backup integrity before restoring
     from app.models.site_backup import SiteBackup
+
     result_b = await db.execute(
         select(SiteBackup).where(
             SiteBackup.domain == domain,
@@ -307,11 +334,16 @@ async def container_restore_backup(
         # Request the container to verify checksum before restore
         verify_result = await _proxy_post(
             _container_api_url(domain, "/site-backup/verify"),
-            {"filename": body.filename, "checksum_sha256": backup_record.checksum_sha256},
+            {
+                "filename": body.filename,
+                "checksum_sha256": backup_record.checksum_sha256,
+            },
             token=token,
         )
         if not verify_result.get("verified"):
-            raise HTTPException(409, "Backup integrity check failed — checksum mismatch")
+            raise HTTPException(
+                409, "Backup integrity check failed — checksum mismatch"
+            )
     return await _proxy_post(
         _container_api_url(domain, f"/restore/{area}"),
         {"filename": body.filename, "ts": body.ts},
@@ -321,18 +353,25 @@ async def container_restore_backup(
 
 # ── SFTP key management proxy ──────────────────────────────────────────────────
 
+
 @router.post("/{domain}/sftp/create")
-async def sftp_create(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def sftp_create(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """
     Generate an Ed25519 key pair and create/reset the SFTP-only OS user.
     Returns the private key (PEM) — only returned this once.
     """
     token = await _assert_domain_access(domain, user, db)
-    return await _proxy_post(_container_api_url(domain, "/sftp/create"), {}, token=token)
+    return await _proxy_post(
+        _container_api_url(domain, "/sftp/create"), {}, token=token
+    )
 
 
 @router.get("/{domain}/sftp/info")
-async def sftp_info(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def sftp_info(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """Return SFTP connection info for the domain (host, port, user)."""
     token = await _assert_domain_access(domain, user, db)
     return await _proxy_get(_container_api_url(domain, "/sftp/info"), token=token)
@@ -340,29 +379,44 @@ async def sftp_info(domain: str, user=Depends(get_current_user), db: AsyncSessio
 
 # ── SSL certificate upload proxy ──────────────────────────────────────────────
 
+
 class SslUploadBody(BaseModel):
     cert: str = ""
     key: str = ""
 
 
 @router.post("/{domain}/secure/ssl")
-async def upload_ssl(domain: str, body: SslUploadBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def upload_ssl(
+    domain: str,
+    body: SslUploadBody,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Upload a custom SSL certificate + private key to the domain container."""
     token = await _assert_domain_access(domain, user, db)
-    return await _proxy_post(_container_api_url(domain, "/secure/ssl"), {"cert": body.cert, "key": body.key}, token=token)
+    return await _proxy_post(
+        _container_api_url(domain, "/secure/ssl"),
+        {"cert": body.cert, "key": body.key},
+        token=token,
+    )
 
 
 # ── Site backup proxy ──────────────────────────────────────────────────────────
 
+
 @router.get("/{domain}/site-backup/list")
-async def list_site_backups(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def list_site_backups(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """List available full-site backups for the domain container."""
     token = await _assert_domain_access(domain, user, db)
-    return await _proxy_get(_container_api_url(domain, "/site-backup/list"), token=token)
+    return await _proxy_get(
+        _container_api_url(domain, "/site-backup/list"), token=token
+    )
 
 
 class SiteBackupCreateBody(BaseModel):
-    type: str = "website"   # website | files | db | full
+    type: str = "website"  # website | files | db | full
 
 
 @router.post("/{domain}/site-backup/create")
@@ -376,16 +430,23 @@ async def create_site_backup(
     Records the backup in the DB with a unique ID, CSC verification token, and SHA-256 checksum.
     """
     token = await _assert_domain_access(domain, user, db)
-    result = await _proxy_post(_container_api_url(domain, "/site-backup/create"), {"type": body.type}, token=token)
+    result = await _proxy_post(
+        _container_api_url(domain, "/site-backup/create"),
+        {"type": body.type},
+        token=token,
+    )
 
     # Record in DB with unique_id + csc_token + checksum_sha256 for verification
     from app.models.site_backup import SiteBackup
+
     record = SiteBackup(
         domain=domain,
         filename=result.get("filename", ""),
         backup_type=body.type,
         size=result.get("size"),
-        checksum_sha256=result.get("checksum_sha256"),  # H13: container-provided SHA-256
+        checksum_sha256=result.get(
+            "checksum_sha256"
+        ),  # H13: container-provided SHA-256
         created_by=user.id,
     )
     db.add(record)
@@ -394,18 +455,23 @@ async def create_site_backup(
 
     return {
         **result,
-        "unique_id":  record.unique_id,
-        "csc_token":  record.csc_token,
+        "unique_id": record.unique_id,
+        "csc_token": record.csc_token,
         "checksum_sha256": record.checksum_sha256,
-        "db_id":      record.id,
+        "db_id": record.id,
     }
 
 
 @router.delete("/{domain}/site-backup/{filename}")
-async def delete_site_backup(domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def delete_site_backup(
+    domain: str,
+    filename: str,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Delete a named site backup file from the domain container."""
     token = await _assert_domain_access(domain, user, db)
-    bearer = token or CONTAINER_API_TOKEN
+    bearer = token
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
         try:
@@ -421,16 +487,23 @@ async def delete_site_backup(domain: str, filename: str, user=Depends(get_curren
 
 
 @router.get("/{domain}/site-backup/download/{filename}")
-async def download_site_backup(domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def download_site_backup(
+    domain: str,
+    filename: str,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Stream a site backup file from the domain container."""
     token = await _assert_domain_access(domain, user, db)
     from fastapi.responses import StreamingResponse
-    bearer = token or CONTAINER_API_TOKEN
+
+    bearer = token
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with panel_client(timeout=120, verify=_TLS_VERIFY) as client:
         try:
             r = await client.get(
-                _container_api_url(domain, f"/site-backup/download/{filename}"), headers=headers
+                _container_api_url(domain, f"/site-backup/download/{filename}"),
+                headers=headers,
             )
             r.raise_for_status()
             return StreamingResponse(
@@ -445,10 +518,12 @@ async def download_site_backup(domain: str, filename: str, user=Depends(get_curr
 
 
 @router.delete("/{domain}/sftp/revoke")
-async def sftp_revoke(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def sftp_revoke(
+    domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """Revoke SFTP access — removes OS user and keys."""
     token = await _assert_domain_access(domain, user, db)
-    bearer = token or CONTAINER_API_TOKEN
+    bearer = token
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
         try:

@@ -14,6 +14,7 @@ rows that are already encrypted but missing a hash still get one.
 from __future__ import annotations
 
 import logging
+import secrets
 
 from sqlalchemy import text
 
@@ -103,7 +104,14 @@ async def run_data_migrations(conn) -> dict:
         if acme_email and not _is_encrypted(acme_email):
             sets.append("acme_email = :e")
             params["e"] = encrypt_field(acme_email, context="domains.acme_email")
-        if api_token and not _is_encrypted(api_token):
+        if not api_token:
+            # Legacy domain with no per-domain token: issue a random one so it
+            # never falls back to the shared global CONTAINER_API_TOKEN.
+            sets.append("container_api_token = :t")
+            params["t"] = encrypt_field(
+                secrets.token_urlsafe(32), context="domains.container_api_token"
+            )
+        elif not _is_encrypted(api_token):
             sets.append("container_api_token = :t")
             params["t"] = encrypt_field(
                 api_token, context="domains.container_api_token"
