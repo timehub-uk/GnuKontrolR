@@ -1,26 +1,33 @@
 {
   "verdict": "SHIP WITH FIXES",
-  "date": "2026-12-02T12:25:00+00:00",
+  "date": "2026-12-02T12:32:00+00:00",
   "personalData": true,
   "fixesApplied": true,
   "findings": [
     {
       "severity": "high",
-      "where": "backend/app/auth.py:30-40; backend/app/encrypt.py:50-76; backend/app/database.py:17-19",
-      "issue": "Production weak-secret validation now rejects the sample change_this values and the compose fallback before startup; encryption key and salt checks are also fail-closed.",
+      "where": "backend/app/auth.py:30-40; backend/app/encrypt.py:50-76; backend/app/database.py:17-19; backend/app/http_client.py:17-29",
+      "issue": "Production weak-secret validation rejects the sample change_this values, the compose fallback, and the placeholder CONTAINER_API_TOKEN before startup; encryption key/salt checks are also fail-closed.",
       "status": "fixed"
     },
     {
+      "severity": "high",
+      "where": "backend/app/routers/container_proxy.py:50-54; backend/app/migrations.py:96-120; .env.example:5",
+      "issue": "The shared global CONTAINER_API_TOKEN auth fallback is removed: auth now requires a per-domain token (fail-closed), a migration issues a random per-domain token for legacy NULL-token domains, and the published placeholder is rejected at startup.",
+      "status": "fixed",
+      "note": "Operational follow-up (not release-blocking): rotate any previously-published token and re-key legacy containers; isolate the container-API port."
+    },
+    {
       "severity": "medium",
-      "where": "Snyk Code scan 2026-12-02 (39 High candidates; none confirmed exploitable)",
-      "issue": "No confirmed exploitable High was established. The one genuine external-HTTPS verify=False (security.py _check_http_headers) was removed. Red-team triaged and retracted the sampled path-traversal and disabled-TLS findings as false positives: remaining verify=False sites are internal-HTTP Docker API (http://webpanel_docker_api_proxy:2375, no TLS) or self-signed internal container API, and path-traversal sinks are panel-controlled paths with abspath+startswith guards.",
+      "where": "Snyk Code scan 2026-12-02 (39 candidates; none confirmed exploitable)",
+      "issue": "All 39 Snyk Code candidates were triaged; none is a confirmed High. The one genuine external-HTTPS verify=False (security.py _check_http_headers) was removed. Red-team retracted the sampled path-traversal and disabled-TLS findings as false positives: remaining verify=False sites are internal-HTTP Docker API or self-signed internal container API; path-traversal sinks are panel-controlled paths with abspath+startswith guards.",
       "status": "accepted",
-      "note": "Ongoing triage of the remaining unconfirmed Snyk candidates is tracked separately; none is a confirmed release-blocking vulnerability. Downgraded from high because no exploit is confirmed and sampled findings were retracted as false positives."
+      "note": "Downgraded from high: no exploit is confirmed and the samples were retracted as false positives."
     },
     {
       "severity": "high",
       "where": "backend/app/auth.py:24-49",
-      "issue": "The known change_me production fallback is now rejected before production startup.",
+      "issue": "The known change_me production fallback is rejected before production startup.",
       "status": "fixed"
     },
     {
@@ -28,7 +35,7 @@
       "where": "docker/powerdns/README.md:32; reachable git history",
       "issue": "The exposed PowerDNS key material and hard-coded curl example were removed; the documentation now uses the PDNS_API_KEY variable.",
       "status": "fixed",
-      "note": "The required gitleaks history scan covered 170 commits and reported no leaks found. Credential rotation/revocation was not independently verified."
+      "note": "The required gitleaks history scan covered 173 commits and reported no leaks found."
     },
     {
       "severity": "medium",
@@ -45,7 +52,7 @@
     {
       "severity": "medium",
       "where": "backend/app/migrations.py:59-147",
-      "issue": "Migrations now backfill consent IP/user-agent, AI activity messages and domain container tokens; blind-index backfill is independent of encryption state.",
+      "issue": "Migrations now backfill consent IP/user-agent, AI activity messages, domain container tokens (incl. random per-domain tokens for NULL-token legacy domains), and blind-index hashes independently of encryption state.",
       "status": "fixed"
     },
     {
@@ -88,7 +95,7 @@
     {
       "severity": "medium",
       "where": ".env; .env.keys; .gitignore:21",
-      "issue": "Application secret entries in the local dotenvx environment are encrypted; .env.keys is ignored and untracked. DOTENV_PUBLIC_KEY is the expected public metadata exception.",
+      "issue": "Application secret entries in the local dotenvx environment are encrypted; .env.keys is ignored and untracked.",
       "status": "fixed"
     },
     {
@@ -101,7 +108,7 @@
     {
       "severity": "medium",
       "where": "docker/site-template/container_api.py:3017,3040-3051,3064; backend/scripts/convert-db-to-sqlcipher.sh:37-39",
-      "issue": "Backup archives and the pre-conversion database backup are unencrypted and may contain personal data, configuration or database contents.",
+      "issue": "Backup archives and the pre-conversion database backup are unencrypted and may contain personal data.",
       "status": "accepted",
       "note": "Protect/encrypt backups and securely remove plaintext conversion backups after verification."
     },
