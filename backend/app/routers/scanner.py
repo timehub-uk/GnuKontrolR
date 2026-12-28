@@ -9,37 +9,32 @@ Architecture:
   - Results are stored in ScanJob / MalwareAlert DB tables for audit history.
   - Sanitizer strips known-malicious PHP/JS patterns and logs every change.
 """
-import asyncio
 import json
-import os
+import logging
 import re
 from datetime import datetime, timezone
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import require_admin, get_current_user
+from app.auth import require_admin
 from app.database import get_db
 from app.models.scanner import ScanJob, MalwareAlert, SanitizeLog
-from app.http_client import panel_client
+from app.models.domain import Domain
+from app.routers.container_proxy import call_container, site_token
+
+log = logging.getLogger("webpanel")
 
 router = APIRouter(prefix="/api/scanner", tags=["scanner"])
 
-CONTAINER_API_PORT = 9000
-CONTAINER_API_TOKEN = os.environ.get("CONTAINER_API_TOKEN", "")
-_TLS_VERIFY = False
 
-
-def _container_url(domain: str, path: str) -> str:
-    container = "site_" + domain.replace(".", "_").replace("-", "_")
-    return f"https://{container}:{CONTAINER_API_PORT}{path}"
-
-
-def _auth_headers():
-    return {"Authorization": f"Bearer {CONTAINER_API_TOKEN}"} if CONTAINER_API_TOKEN else {}
+async def _site_token(domain: str, db: AsyncSession) -> str:
+    row = (await db.execute(select(Domain).where(Domain.name == domain))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Domain not found")
+    return site_token(row)
 
 
 # ── Heuristic patterns that the sanitizer can strip ───────────────────────────
@@ -121,6 +116,8 @@ async def start_scan(
     if body.area not in ("public", "uploads", "private", "all"):
         raise HTTPException(400, "area must be public | uploads | private | all")
 
+    token = await _site_token(body.domain, db)
+
     job = ScanJob(
         domain=body.domain,
         area=body.area,
@@ -136,24 +133,15 @@ async def start_scan(
 
     for area in areas:
         try:
-            async with panel_client(timeout=120, verify=_TLS_VERIFY) as client:
-                r = await client.post(
-                    _container_url(body.domain, f"/scanner/scan"),
-                    json={"area": area},
-                    headers=_auth_headers(),
-                )
-                r.raise_for_status()
-                result = r.json()
-        except httpx.ConnectError:
-            job.status = "failed"
-            job.summary = json.dumps([{"error": f"Container unreachable for area={area}"}])
-            await db.commit()
-            raise HTTPException(503, f"Container not reachable (domain={body.domain})")
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).exception("Scanner client error on area %s", area)
+            result = await call_container("POST", body.domain, "/scanner/scan", token,
+                                          timeout=190, json={"area": area})
+        except HTTPException as exc:
+            log.warning("Scan of %s (%s) failed: %s", body.domain, area, exc.detail)
             errors += 1
-            findings.append({"area": area, "error": f"Internal scanner error on area {area}"})
+            findings.append({"area": area, "error": str(exc.detail)})
+            if exc.status_code == 503:   # container down: the other areas would fail too
+                errors = len(areas)
+                break
             continue
 
         for item in result.get("results", []):
@@ -179,7 +167,7 @@ async def start_scan(
             else:
                 clean += 1
 
-    job.status = "done"
+    job.status = "failed" if errors >= len(areas) else "done"
     job.finished_at = datetime.now(timezone.utc)
     job.total_files = total
     job.infected = infected
@@ -264,19 +252,8 @@ async def quarantine_file(
     alert = await db.get(MalwareAlert, alert_id)
     if not alert:
         raise HTTPException(404, "Alert not found")
-    try:
-        async with panel_client(timeout=30, verify=_TLS_VERIFY) as client:
-            r = await client.post(
-                _container_url(alert.domain, "/scanner/quarantine"),
-                json={"area": alert.area, "path": alert.filepath},
-                headers=_auth_headers(),
-            )
-            r.raise_for_status()
-    except httpx.ConnectError:
-        raise HTTPException(503, "Container not reachable")
-    except Exception as exc:
-        raise HTTPException(500, str(exc))
-
+    await call_container("POST", alert.domain, "/scanner/quarantine", await _site_token(alert.domain, db),
+                         json={"area": alert.area, "path": alert.filepath})
     alert.quarantined = True
     alert.notes = (alert.notes or "") + f"\nQuarantined by admin (user_id={user.id})"
     await db.commit()
@@ -305,21 +282,9 @@ async def heuristic_scan(
     if body.area not in ("public", "uploads", "private"):
         raise HTTPException(400, "Invalid area")
 
-    # Get directory listing
-    try:
-        async with panel_client(timeout=30, verify=_TLS_VERIFY) as client:
-            r = await client.get(
-                _container_url(body.domain, f"/files/{body.area}"),
-                params={"path": body.path} if body.path else {},
-                headers=_auth_headers(),
-            )
-            r.raise_for_status()
-            listing = r.json()
-    except httpx.ConnectError:
-        raise HTTPException(503, "Container not reachable")
-    except Exception as exc:
-        raise HTTPException(500, str(exc))
-
+    token = await _site_token(body.domain, db)
+    listing = await call_container("GET", body.domain, f"/files/{body.area}", token,
+                                   params={"path": body.path} if body.path else {})
     entries = listing.get("entries", listing.get("files", []))
     php_files = [
         e["name"] for e in entries
@@ -328,19 +293,17 @@ async def heuristic_scan(
     ]
 
     alerts_created = []
+    scanned = 0
     for fname in php_files[:50]:  # cap at 50 per call to limit load
         fpath = f"{body.path}/{fname}".lstrip("/") if body.path else fname
         try:
-            async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
-                r = await client.get(
-                    _container_url(body.domain, f"/files/{body.area}/read"),
-                    params={"path": fpath},
-                    headers=_auth_headers(),
-                )
-                r.raise_for_status()
-                content = r.json().get("content", "")
-        except Exception:
+            answer = await call_container("GET", body.domain, f"/files/{body.area}/read", token,
+                                          timeout=15, params={"path": fpath})
+        except HTTPException as exc:
+            log.warning("Heuristic scan skipped %s on %s: %s", fpath, body.domain, exc.detail)
             continue
+        scanned += 1
+        content = answer.get("content", "")
 
         hits = _heuristic_scan_content(content)
         if hits:
@@ -362,7 +325,8 @@ async def heuristic_scan(
     return {
         "domain": body.domain,
         "area": body.area,
-        "files_scanned": len(php_files),
+        "files_scanned": scanned,
+        "files_skipped": len(php_files) - scanned,
         "alerts_created": len(alerts_created),
         "findings": alerts_created,
     }
@@ -403,34 +367,9 @@ async def sanitize_file(
     if body.area not in ("public", "uploads", "private"):
         raise HTTPException(400, "Invalid area")
 
-    # Read original
-    try:
-        async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
-            r = await client.get(
-                _container_url(body.domain, f"/files/{body.area}/read"),
-                params={"path": body.path},
-                headers=_auth_headers(),
-            )
-            r.raise_for_status()
-            original = r.json().get("content", "")
-    except httpx.ConnectError:
-        raise HTTPException(503, "Container not reachable")
-    except Exception as exc:
-        raise HTTPException(500, str(exc))
-
-    # Write backup
-    ts = int(datetime.now(timezone.utc).timestamp())
-    backup_path = f"{body.path}.bak-{ts}"
-    try:
-        async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
-            r = await client.post(
-                _container_url(body.domain, f"/files/{body.area}/write"),
-                json={"path": backup_path, "content": original},
-                headers=_auth_headers(),
-            )
-            r.raise_for_status()
-    except Exception:
-        pass  # backup failure is non-fatal
+    token = await _site_token(body.domain, db)
+    original = (await call_container("GET", body.domain, f"/files/{body.area}/read", token,
+                                     params={"path": body.path})).get("content", "")
 
     # Apply sanitization actions
     sanitized = original
@@ -449,19 +388,11 @@ async def sanitize_file(
     if lines_changed == 0:
         return {"ok": True, "changed": False, "detail": "No patterns found — file is clean"}
 
-    # Write sanitized file back
-    try:
-        async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
-            r = await client.post(
-                _container_url(body.domain, f"/files/{body.area}/write"),
-                json={"path": body.path, "content": sanitized},
-                headers=_auth_headers(),
-            )
-            r.raise_for_status()
-    except httpx.ConnectError:
-        raise HTTPException(503, "Container not reachable during write")
-    except Exception as exc:
-        raise HTTPException(500, str(exc))
+    # The backup must exist before the original is overwritten
+    backup_path = f"{body.path}.bak-{int(datetime.now(timezone.utc).timestamp())}"
+    for path, content in ((backup_path, original), (body.path, sanitized)):
+        await call_container("POST", body.domain, f"/files/{body.area}/write", token,
+                             json={"path": path, "content": content})
 
     # Log
     for act in actions_applied:

@@ -4,40 +4,42 @@ Exposes HTTP polling + WebSocket duplex endpoints.
 Auto-fix actions for common misconfigurations.
 """
 import asyncio
+import ipaddress
 import json
 import re
 import socket
 import ssl
 import time
 from datetime import datetime, timezone
-from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.auth import get_current_user, require_admin
-from app.database import get_db
+from app.access import get_domain_for_user, require_domain_access
+from app.auth import authenticate_websocket, get_current_user, require_admin
+from app.background import spawn
+from app.database import AsyncSessionLocal, get_db
 from app.docker_client import start_container, inspect_container
 from app.models.domain import Domain
 from app.models.user import User, Role
+from app.routers.container_proxy import call_container, site_token
+from app.site_container import site_container_name
 
 router = APIRouter(prefix="/api/security", tags=["security"])
 
 
 # ── Check definitions ─────────────────────────────────────────────────────────
 
-async def _check_ssl(domain: str) -> dict:
+def _check_ssl(domain: str) -> dict:
     """Verify SSL cert is valid and not expiring soon."""
     try:
         ctx = ssl.create_default_context()
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        conn = ctx.wrap_socket(socket.socket(), server_hostname=domain)
-        conn.settimeout(5)
-        conn.connect((domain, 443))
-        cert = conn.getpeercert()
-        conn.close()
+        with socket.create_connection((domain, 443), timeout=5) as sock:
+            with ctx.wrap_socket(sock, server_hostname=domain) as conn:
+                cert = conn.getpeercert()
         try:
             expires = datetime.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
         except ValueError:
@@ -66,8 +68,7 @@ async def _check_ssl(domain: str) -> dict:
 
 
 async def _check_container_running(domain: str) -> dict:
-    from app.docker_client import inspect_container
-    name = "site_" + domain.replace(".", "_").replace("-", "_")
+    name = site_container_name(domain)
     try:
         info = await inspect_container(name)
         running = info.get("State", {}).get("Running", False)
@@ -91,54 +92,31 @@ async def _check_container_running(domain: str) -> dict:
                 "message": str(e)}
 
 
-def _is_safe_domain(domain: str) -> bool:
-    """Reject SSRF — only allow public DNS names, no IPs or internal hosts,
-    and verify the requested domain name is registered in the local database."""
-    if not re.match(r'^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$', domain):
-        return False
-    if domain.endswith('.local') or domain.endswith('.internal') or 'localhost' in domain.lower():
-        return False
+_DOMAIN_RE = re.compile(
+    r"^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)+$"
+)
 
-    # 1. Verify the domain is registered in the local database
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import Session
-    from app.database import DB_PATH
-    from app.models.domain import Domain
-    try:
-        engine = create_engine(f"sqlite:///{DB_PATH}")
-        with Session(engine) as session:
-            exists = session.query(Domain).filter(Domain.name == domain).first() is not None
-            if not exists:
-                return False
-    except Exception:
-        return False
 
-    # 2. Check it resolves to a public, non-private/non-loopback IP address
-    try:
-        import ipaddress
-        addrs = socket.getaddrinfo(domain, 80)
-        for family, type_, proto, canonname, sockaddr in addrs:
-            ip = sockaddr[0]
-            addr = ipaddress.ip_address(ip)
-            if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_unspecified:
-                return False
-    except Exception:
+async def _resolves_to_public_address(domain: str) -> bool:
+    """False when the name is internal or any of its addresses is not public.
+
+    Keeps the checks below from being pointed at the panel's own network.
+    """
+    if not _DOMAIN_RE.match(domain) or domain.endswith((".local", ".internal", ".localhost")):
         return False
-    return True
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(domain, 443)
+    except OSError:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
 
 
 async def _check_http_headers(domain: str) -> list[dict]:
     """Check for security HTTP headers."""
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        return [{"id": "header_ssrf_blocked", "severity": "medium", "title": "SSRF Blocked",
-                 "message": f"Refused to check headers for {domain}: not a public domain"}]
-    if not _is_safe_domain(domain):
-        return [{"id": "header_ssrf_blocked", "severity": "medium", "title": "SSRF Blocked",
-                 "message": f"Refused to check headers for {domain}: not a public domain"}]
     checks = []
     try:
-        import httpx
-        async with httpx.AsyncClient(timeout=5, verify=False, follow_redirects=True) as c:
+        # Redirects are not followed: they could point at an internal address
+        async with httpx.AsyncClient(timeout=5, verify=False) as c:
             r = await c.get(f"https://{domain}")
             headers = {k.lower(): v for k, v in r.headers.items()}
 
@@ -192,14 +170,13 @@ async def _check_open_ports(domain: str) -> list[dict]:
     risky_ports = {21: "FTP", 23: "Telnet", 3306: "MySQL", 5432: "PostgreSQL",
                    6379: "Redis", 27017: "MongoDB", 8080: "Alt HTTP"}
     checks = []
-    loop = asyncio.get_running_loop()
 
     async def probe(port):
         try:
-            fut = loop.run_in_executor(None, lambda: socket.create_connection((domain, port), timeout=2))
-            await asyncio.wait_for(asyncio.wrap_future(fut), timeout=3)
+            _, writer = await asyncio.wait_for(asyncio.open_connection(domain, port), timeout=3)
+            writer.close()
             return True
-        except Exception:
+        except (OSError, asyncio.TimeoutError):
             return False
 
     tasks = {port: asyncio.create_task(probe(port)) for port in risky_ports}
@@ -218,29 +195,33 @@ async def _check_open_ports(domain: str) -> list[dict]:
 
 
 async def run_all_checks(domain: str) -> list[dict]:
-    results = []
-    # Run IO-bound checks concurrently
+    if not await _resolves_to_public_address(domain):
+        return [
+            await _check_container_running(domain),
+            {"id": "public_dns", "severity": "medium", "title": "Public Checks Skipped",
+             "message": f"{domain} does not resolve to a public address, so its certificate, "
+                        "headers and ports could not be checked."},
+        ]
     ssl_check, container_check, header_checks, port_checks = await asyncio.gather(
-        _check_ssl(domain),
+        asyncio.to_thread(_check_ssl, domain),
         _check_container_running(domain),
         _check_http_headers(domain),
         _check_open_ports(domain),
-        return_exceptions=True,
     )
-    if isinstance(ssl_check, dict):       results.append(ssl_check)
-    if isinstance(container_check, dict): results.append(container_check)
-    if isinstance(header_checks, list):   results.extend(header_checks)
-    if isinstance(port_checks, list):     results.extend(port_checks)
-    return results
+    return [ssl_check, container_check, *header_checks, *port_checks]
+
+
+def _score(checks: list[dict]) -> int:
+    return round(100 * sum(1 for c in checks if c["severity"] == "pass") / max(len(checks), 1))
 
 
 # ── HTTP endpoint ─────────────────────────────────────────────────────────────
 
 @router.get("/check/{domain}")
-async def security_check(domain: str, _=Depends(get_current_user)):
-    checks = await run_all_checks(domain)
-    score  = round(100 * sum(1 for c in checks if c["severity"] == "pass") / max(len(checks), 1))
-    return {"domain": domain, "score": score, "checks": checks, "checked_at": datetime.now(timezone.utc).isoformat()}
+async def security_check(row: Domain = Depends(require_domain_access)):
+    checks = await run_all_checks(row.name)
+    return {"domain": row.name, "score": _score(checks), "checks": checks,
+            "checked_at": datetime.now(timezone.utc).isoformat()}
 
 
 # ── WebSocket duplex ──────────────────────────────────────────────────────────
@@ -251,16 +232,21 @@ async def security_ws(websocket: WebSocket, domain: str, token: str = ""):
     Duplex WS: sends full check results on connect, then re-runs every 30s.
     Client can send {"action": "rescan"} to trigger immediate re-scan.
     """
-    from app.auth import _decode_token
-    if not token or not _decode_token(token):
+    user = await authenticate_websocket(token, websocket.url.path)
+    if user is None:
         await websocket.close(code=4001, reason="Unauthorized")
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            await get_domain_for_user(domain, user, db)
+    except HTTPException:
+        await websocket.close(code=4003, reason="Access denied")
         return
     await websocket.accept()
     try:
         async def send_checks():
             checks = await run_all_checks(domain)
-            score  = round(100 * sum(1 for c in checks if c["severity"] == "pass") / max(len(checks), 1))
-            await websocket.send_json({"domain": domain, "score": score, "checks": checks})
+            await websocket.send_json({"domain": domain, "score": _score(checks), "checks": checks})
 
         await send_checks()
 
@@ -321,60 +307,19 @@ _HEADER_CHECK_IDS = {
     "header_csp", "header_hsts",
 }
 
-_CONTAINER_API_PORT = 9000
-
-
-def _container_url(domain: str, path: str) -> str:
-    container = "site_" + domain.replace(".", "_").replace("-", "_")
-    return f"https://{container}:{_CONTAINER_API_PORT}{path}"
-
-
-def _get_token() -> str:
-    import os
-    return os.environ.get("CONTAINER_API_TOKEN", "")
-
-
-async def _assert_domain_owner(domain: str, user: User, db) -> None:
-    from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy import select as _sel
-    if user.role in (Role.superadmin, Role.admin):
-        return
-    result = await db.execute(
-        _sel(Domain).where(Domain.name == domain, Domain.owner_id == user.id)
-    )
-    if not result.scalar_one_or_none():
-        raise HTTPException(403, "Access denied: domain not owned by you")
-
 
 @router.post("/fix/{domain}")
-async def auto_fix(
-    domain: str,
-    body: FixRequest,
-    current: User = Depends(get_current_user),
-    db=Depends(get_db),
-):
+async def auto_fix(body: FixRequest, row: Domain = Depends(require_domain_access)):
     """Apply an auto-fix for a security check.  Domain owners can fix their own domains."""
-    await _assert_domain_owner(domain, current, db)
-
+    domain = row.name
     check_id = body.check_id
 
     # ── Any missing security header → apply the full hardened header set ──────
     if check_id in _HEADER_CHECK_IDS:
-        import httpx
-        try:
-            async with httpx.AsyncClient(timeout=15, verify=False) as c:
-                r = await c.post(
-                    _container_url(domain, "/secure/nginx"),
-                    json={"name": "security_headers", "content": _SECURITY_HEADERS_NGINX},
-                    headers={"Authorization": f"Bearer {_get_token()}"},
-                )
-                if r.status_code not in (200, 201):
-                    raise HTTPException(500, f"Container API error {r.status_code}: {r.text[:200]}")
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(500, f"Could not reach container API: {e}")
-
+        await call_container(
+            "POST", domain, "/secure/nginx", site_token(row), timeout=15,
+            json={"name": "security_headers", "content": _SECURITY_HEADERS_NGINX},
+        )
         return {
             "ok": True,
             "applied": list(_HEADER_CHECK_IDS),
@@ -388,7 +333,7 @@ async def auto_fix(
 
     # ── Container not running ─────────────────────────────────────────────────
     if check_id == "container_running":
-        name = "site_" + domain.replace(".", "_").replace("-", "_")
+        name = site_container_name(domain)
         try:
             await start_container(name)
             return {"ok": True, "message": f"Container {name} started."}
@@ -414,7 +359,6 @@ async def _fetch_threats_bg():
         return
     _threats_fetching = True
     try:
-        import httpx
         async with httpx.AsyncClient(timeout=10) as c:
             r = await c.get("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json")
             r.raise_for_status()
@@ -446,7 +390,7 @@ async def _fetch_threats_bg():
                   "catalog_version": data.get("catalogVersion", ""), "fetched_at": datetime.now(timezone.utc).isoformat()}
         _threats_cache = result
         _threats_cache_ts = time.time()
-    except Exception as e:
+    except Exception:
         import logging
         logging.getLogger(__name__).exception("Failed to fetch CISA KEV catalog in background")
     finally:
@@ -462,7 +406,7 @@ async def get_threats(_=Depends(get_current_user)):
     global _threats_cache, _threats_cache_ts
     now = time.time()
     if _threats_cache is None or (now - _threats_cache_ts) >= _THREATS_TTL:
-        asyncio.create_task(_fetch_threats_bg())
+        spawn(_fetch_threats_bg())
 
     if _threats_cache is None:
         return {"threats": [], "count": 0, "catalog_version": "",

@@ -6,6 +6,7 @@ but ONLY after verifying a personal 6-digit support PIN.
 PIN is stored as a bcrypt hash on the superadmin's user record.
 A successful verify returns a short-lived JWT scoped to content-viewing.
 """
+import asyncio
 import os
 import secrets
 import mimetypes
@@ -18,7 +19,7 @@ from passlib.context import CryptContext
 import jwt
 from jwt.exceptions import PyJWTError as JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import update
 
 from app.auth import get_current_user, SECRET_KEY, ALGORITHM
 from app.cache import get_redis
@@ -148,10 +149,10 @@ async def set_support_pin(
     if user.support_pin_hash:
         if not body.current_pin:
             raise HTTPException(400, "Current PIN required to change PIN")
-        if not _verify_pin(body.current_pin, user.support_pin_hash):
+        if not await asyncio.to_thread(_verify_pin, body.current_pin, user.support_pin_hash):
             raise HTTPException(403, "Current PIN incorrect")
 
-    new_hash = _hash_pin(body.pin)
+    new_hash = await asyncio.to_thread(_hash_pin, body.pin)
     await db.execute(
         update(User).where(User.id == user.id).values(support_pin_hash=new_hash)
     )
@@ -186,7 +187,7 @@ async def verify_support_pin(
         except Exception:
             pass
 
-    if not _verify_pin(body.pin, user.support_pin_hash):
+    if not await asyncio.to_thread(_verify_pin, body.pin, user.support_pin_hash):
         # Record failure with exponential backoff
         if r is not None:
             try:
@@ -231,7 +232,7 @@ async def list_viewable_domains(
     root = Path(SITES_ROOT)
     if not root.exists():
         return {"domains": []}
-    domains = [d.name for d in sorted(root.iterdir()) if d.is_dir()]
+    domains = [d.name for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith(".")]
     return {"domains": domains}
 
 

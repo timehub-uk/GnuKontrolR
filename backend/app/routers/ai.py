@@ -6,7 +6,6 @@ import logging
 import os
 import re
 import secrets
-from typing import Optional
 
 log = logging.getLogger("webpanel.ai")
 
@@ -17,7 +16,8 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin
+from app.background import spawn
+from app.auth import get_current_user
 from app.cache import get_redis
 from app.database import get_db
 from app.docker_client import exec_run_sync
@@ -270,7 +270,6 @@ async def start_ai(
         raise HTTPException(400, f"Unknown agent: {agent}")
 
     domain, owner_id = await _resolve_domain(domain_name, current, db)
-    site_container = _container(domain_name)
 
     # Check if global AI is enabled
     r = await get_redis()
@@ -575,7 +574,7 @@ async def ai_ws(
                     await r.expire(token_key, _AI_TOKEN_TTL)
                     await oc_ws.send(msg)
                     # Log user message
-                    asyncio.create_task(_log_activity("in", msg))
+                    spawn(_log_activity("in", msg))
                     # Append to conversation history (capped at 50 messages, TTL 24h)
                     history_key = f"ai:history:{owner_id}:{domain_name}:{agent_id}"
                     await r.rpush(history_key, f"user:{msg[:500]}")  # cap per-message at 500 chars
@@ -588,7 +587,7 @@ async def ai_ws(
                     text = msg if isinstance(msg, str) else msg.decode()
                     await websocket.send_text(text)
                     # Log AI response
-                    asyncio.create_task(_log_activity("out", text))
+                    spawn(_log_activity("out", text))
                     history_key = f"ai:history:{owner_id}:{domain_name}:{agent_id}"
                     await r.rpush(history_key, f"ai:{text[:500]}")
                     await r.ltrim(history_key, -50, -1)

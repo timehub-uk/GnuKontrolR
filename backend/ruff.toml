@@ -1,0 +1,15 @@
+# Used by CI (.github/workflows/ci.yml)
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B006", "B023", "ASYNC210", "ASYNC221", "ASYNC251", "RUF006"]
+ignore = [
+    "E402",          # some modules set things up before importing
+    "E701", "E702",  # one-line guards
+    "E712",          # SQLAlchemy filters compare columns with True
+]
+
+[lint.per-file-ignores]
+"app/database.py" = ["F401"]   # importing the models registers their tables
+"app/models/__init__.py" = ["F401"]

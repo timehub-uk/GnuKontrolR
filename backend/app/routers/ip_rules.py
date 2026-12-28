@@ -23,7 +23,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin
+from app.auth import get_current_user
 from app.database import get_db
 from app.models.domain import Domain
 from app.models.domain_ip_rule import DomainIPRule, DomainCountryBlock

@@ -1,14 +1,17 @@
 """WebPanel — FastAPI application entry point."""
+import asyncio
+import fcntl
+import hashlib
+import hmac
 import logging
 import os
+import re
 import time
 import uuid
-import asyncio
-import json
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from pathlib import Path
@@ -21,9 +24,30 @@ log = logging.getLogger("webpanel")
 
 # ── Debug level 5 → comprehensive.log ────────────────────────────────────────
 _DEBUG_LEVEL = int(os.environ.get("DEBUG_LEVEL", "0"))
+
+class _RedactSecrets(logging.Filter):
+    """Remove tokens and passwords from log records (header dumps, URLs, HTTP client logs)."""
+    _PATTERNS = (
+        re.compile(r"(?i)(bearer\s+)[\w.~+/=-]+"),
+        re.compile(r"(?i)([?&](?:\w*token|key|password)=)[^&\s'\"]+"),
+        re.compile(r"(?i)((?:authorization|cookie|set-cookie|x-api-key|x-signature|x-admin-pin)['\"]?\s*[:=,]\s*b?['\"])[^'\"]*"),
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        for pattern in self._PATTERNS:
+            message = pattern.sub(r"\1[redacted]", message)
+        record.msg, record.args = message, None
+        return True
+
+
 if _DEBUG_LEVEL >= 5:
+    # Owner-only: debug output can still hold personal data
+    os.close(os.open("/tmp/comprehensive.log", os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600))
+    os.chmod("/tmp/comprehensive.log", 0o600)
     _comp_handler = logging.FileHandler("/tmp/comprehensive.log", mode="a")
     _comp_handler.setLevel(logging.DEBUG)
+    _comp_handler.addFilter(_RedactSecrets())
     _comp_handler.setFormatter(logging.Formatter(
         "%(asctime)s [%(levelname)s] %(name)s  %(message)s"
     ))
@@ -46,7 +70,8 @@ else:
     logging.getLogger("webpanel").addHandler(_handler)
 # ─────────────────────────────────────────────────────────────────────────────
 
-from app.database import init_db
+from app.auth import _decode_token
+from app.database import DB_PATH, init_db
 from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services, internal_tools
 try:
     from app.routers import terminal as _terminal_router
@@ -174,21 +199,45 @@ async def lifespan(app: FastAPI):
         pass
     await _apply_saved_panel_config()
     await _sync_acme_email()
-    # Start DNS sync background task (reconciles DB ↔ PowerDNS every 180 s)
-    task     = asyncio.create_task(dns_sync.dns_sync_loop(interval=180))
-    # Check external IP every 60 s. On change: rewrite .env, full DNS sync, notify.
-    ns_task  = asyncio.create_task(dns_sync.ip_check_loop(interval=60))
-    # Start data retention scheduled cleanup every 24 hours
-    ret_task = asyncio.create_task(data_retention.scheduled_cleanup())
+    # Every worker stores its own activity entries and serves its own live feeds
+    tasks = [
+        asyncio.create_task(activity_log.activity_writer()),
+        asyncio.create_task(activity_log.activity_listener()),
+    ]
+    # The rest must run once per panel, not once per worker
+    leader = _claim_leadership()
+    if leader is not None:
+        tasks += [
+            # Reconcile database and PowerDNS every 180 s
+            asyncio.create_task(dns_sync.dns_sync_loop(interval=180)),
+            # Check the external IP every 60 s. On change: rewrite .env, full DNS sync, notify.
+            asyncio.create_task(dns_sync.ip_check_loop(interval=60)),
+            # Data retention clean-up every 24 hours
+            asyncio.create_task(data_retention.scheduled_cleanup()),
+        ]
+    else:
+        tasks.append(asyncio.create_task(dns_sync.follow_state_loop()))
     yield
-    task.cancel()
-    ns_task.cancel()
-    ret_task.cancel()
-    for t in (task, ns_task, ret_task):
-        try:
-            await t
-        except asyncio.CancelledError:
-            pass
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    if leader is not None:
+        leader.close()
+
+
+def _claim_leadership():
+    """Lock a file so that only one worker process runs the periodic jobs.
+
+    Returns the open file (keep it: closing it releases the lock), or None when another
+    worker holds it. The lock ends with the process, and a restarted worker claims it.
+    """
+    lock = open(DB_PATH.parent / "worker.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lock
+    except OSError:
+        lock.close()
+        return None
 
 
 app = FastAPI(
@@ -197,6 +246,9 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# Skips event streams by itself, so live feeds are not held back
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
 _IS_PRODUCTION = os.environ.get("ENVIRONMENT", "development").lower() == "production"
 
@@ -240,13 +292,9 @@ async def _request_lifecycle(request: Request, call_next):
       5. Write an entry to the requesting user's private activity log.
       6. Structured-log every request with event ID for server-side tracing.
     """
-    import hashlib
-    from app.auth import _decode_token   # local import to avoid circular at module level
-
     # Accept a client-supplied ID only if it looks like a UUID (36 chars, safe characters)
-    import re as _re
-    _client_id = request.headers.get("X-Request-ID", "")
-    event_id = _client_id if (_re.match(r'^[0-9a-f-]{36}$', _client_id)) else str(uuid.uuid4())
+    client_id = request.headers.get("X-Request-ID", "")
+    event_id = client_id if re.match(r"^[0-9a-f-]{36}$", client_id) else str(uuid.uuid4())
     request.state.event_id = event_id
 
     t0 = time.perf_counter()
@@ -296,24 +344,16 @@ async def _request_lifecycle(request: Request, call_next):
             event_id,
         )
 
-    # Write to per-user private activity log for authenticated API requests
+    # Queue an entry for the user's private activity log
     if request.url.path.startswith("/api/") and request.url.path != "/api/metrics":
-        try:
-            token = (request.headers.get("Authorization", "") or "").removeprefix("Bearer ").strip()
-            user_id = _decode_token(token) if token else None
-            if user_id:
-                ip_raw  = request.client.host if request.client else "unknown"
-                ip_hash = hashlib.sha256(ip_raw.encode()).hexdigest()[:16]
-                from app.database import AsyncSessionLocal
-                from app.routers.activity_log import record_request
-                async with AsyncSessionLocal() as db:
-                    await record_request(
-                        db, user_id, event_id,
-                        request.method, request.url.path,
-                        response.status_code, elapsed_ms, ip_hash,
-                    )
-        except Exception:
-            pass   # logging must never break the request
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        user_id = _decode_token(token) if token else None
+        if user_id:
+            ip_raw = request.client.host if request.client else "unknown"
+            activity_log.record_request(
+                user_id, event_id, request.method, request.url.path, response.status_code,
+                elapsed_ms, hashlib.sha256(ip_raw.encode()).hexdigest()[:16],
+            )
 
     return response
 
@@ -422,11 +462,10 @@ async def health():
 @app.get("/api/metrics", include_in_schema=False)
 async def prometheus_metrics(request: Request):
     """Prometheus scrape endpoint — exposes host CPU/mem/disk gauges."""
-    metrics_token = os.environ.get("METRICS_TOKEN", "")
-    if metrics_token:
-        auth = request.headers.get("Authorization", "")
-        if auth != f"Bearer {metrics_token}":
-            return Response(status_code=401)
+    expected = os.environ.get("METRICS_TOKEN", "")
+    given = request.headers.get("Authorization", "")
+    if not expected or not hmac.compare_digest(given.encode(), f"Bearer {expected}".encode()):
+        return Response(status_code=401)
     _cpu_gauge.set(psutil.cpu_percent())
     _mem_gauge.set(psutil.virtual_memory().percent)
     _disk_gauge.set(psutil.disk_usage("/").percent)
@@ -435,7 +474,16 @@ async def prometheus_metrics(request: Request):
 # Serve built React frontend in production
 STATIC_DIR = Path(__file__).parent.parent / "frontend" / "dist"
 if STATIC_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+    class _HashedAssets(StaticFiles):
+        """Vite puts a content hash in every asset name, so browsers may keep them."""
+
+        async def get_response(self, path, scope):
+            response = await super().get_response(path, scope)
+            if response.status_code in (200, 206, 304):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return response
+
+    app.mount("/assets", _HashedAssets(directory=STATIC_DIR / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str, request: Request):
@@ -447,5 +495,10 @@ if STATIC_DIR.exists():
             # Only redirect if the URL does NOT already end with "/" to prevent infinite redirect loops
             if not url_str.endswith("/"):
                 return RedirectResponse(url_str + "/", status_code=307)
-        index = STATIC_DIR / "index.html"
-        return FileResponse(index)
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        # Files next to index.html, such as the favicon
+        file = (STATIC_DIR / full_path).resolve()
+        if full_path and file.is_file() and file.is_relative_to(STATIC_DIR.resolve()):
+            return FileResponse(file)
+        # The page names the current assets, so browsers must check it for a new version
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})

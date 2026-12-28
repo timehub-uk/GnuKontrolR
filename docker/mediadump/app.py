@@ -1,13 +1,12 @@
+import hmac
 import os
 import re
-import uuid
 import json
 import shutil
 import threading
-import zlib
 import subprocess
 from datetime import datetime
-from flask import Flask, request, jsonify, render_template, send_from_directory
+from flask import Flask, Response, request, jsonify, send_from_directory
 
 # CRC-64 ECMA-182 polynomial
 POLY_64 = 0x42F0E1EBA9EA3693
@@ -28,6 +27,25 @@ def crc64(data: bytes) -> int:
     return crc ^ 0xFFFFFFFFFFFFFFFF
 
 app = Flask(__name__)
+
+PASSWORD = os.environ.get('MEDIADUMP_PASSWORD', '')
+
+
+@app.before_request
+def require_password():
+    """Every request but the health check needs HTTP Basic auth. No password set: refuse all."""
+    if request.path == '/health':
+        return None
+    given = (request.authorization.password or '') if request.authorization else ''
+    if PASSWORD and hmac.compare_digest(given.encode(), PASSWORD.encode()):
+        return None
+    return Response('Login required', 401, {'WWW-Authenticate': 'Basic realm="Media Dump"'})
+
+
+@app.route('/health')
+def health():
+    return 'ok'
+
 
 UPLOAD_FOLDER = '/data/uploads'
 OUTPUT_FOLDER = '/data/outputs'

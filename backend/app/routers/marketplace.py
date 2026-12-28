@@ -15,7 +15,10 @@ DELETE /api/marketplace/cache/{app_id}         — purge an app's cached archive
 """
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional
+import asyncio
+import hashlib
+import re
 import secrets
 import string
 import os
@@ -31,20 +34,21 @@ from pathlib import Path
 
 from datetime import datetime, timezone
 from sqlalchemy import select, delete
+from app.access import get_domain_for_user, require_domain_access
 from app.auth import get_current_user, require_admin
+from app.background import spawn
 from app.database import get_db as get_db_dep, AsyncSession
 from app.models.installed_app import InstalledApp
-from app.routers.container_proxy import _container_api_url, _TLS_VERIFY
+from app.models.domain import Domain
+from app.routers.container_proxy import call_container, site_token
+from app.site_container import db_name_for
 from app.dns_helper import register_vdns
-import httpx
-from app.http_client import panel_client
 from app.notify import push as notify_push
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
-TIMEOUT = httpx.Timeout(connect=5, read=300, write=30, pool=5)  # long read for downloads
 
 # ── /etc/hosts helper ──────────────────────────────────────────────────────────
 _HOSTS_SCRIPT = "/usr/local/bin/update-hosts.sh"
@@ -321,13 +325,6 @@ APP_CATALOG = {
         "disk": "~150 MB", "language": "C# / .NET",
         "requires_db": False, "color": "from-indigo-600/25 to-indigo-900/10 border-indigo-700/40",
     },
-    "immich": {
-        "id": "immich", "category": "media",
-        "name": "Immich", "version": "1.x (latest)",
-        "description": "High-performance self-hosted photo and video management. Mobile backup, facial recognition, map view, and an intuitive timeline — your private Google Photos.",
-        "disk": "~200 MB", "language": "Node.js / Go",
-        "requires_db": True, "color": "from-amber-500/25 to-amber-900/10 border-amber-600/40",
-    },
     # ── Productivity ───────────────────────────────────────────────────────────────
     "moodle": {
         "id": "moodle", "category": "productivity",
@@ -350,13 +347,6 @@ APP_CATALOG = {
         "disk": "~2 MB", "language": "PHP",
         "requires_db": True, "color": "from-cyan-600/25 to-cyan-900/10 border-cyan-700/40",
     },
-    "paperless": {
-        "id": "paperless", "category": "productivity",
-        "name": "Paperless-ngx", "version": "2.x (latest)",
-        "description": "Document management system — scan, index, and archive all your paper documents. OCR, tags, correspondents, and full-text search.",
-        "disk": "~80 MB", "language": "Python",
-        "requires_db": True, "color": "from-green-700/25 to-green-900/10 border-green-800/40",
-    },
     # ── Monitoring ─────────────────────────────────────────────────────────────────
     "grafana": {
         "id": "grafana", "category": "monitoring",
@@ -364,20 +354,6 @@ APP_CATALOG = {
         "description": "Leading open-source observability platform. Beautiful dashboards for metrics, logs, and traces. Connects to 80 + data sources.",
         "disk": "~75 MB", "language": "Go",
         "requires_db": False, "color": "from-orange-500/25 to-orange-900/10 border-orange-600/40",
-    },
-    "netdata": {
-        "id": "netdata", "category": "monitoring",
-        "name": "Netdata", "version": "1.x (latest)",
-        "description": "Real-time server performance monitoring. CPU, memory, disk, network, application metrics — all in a single drag-and-drop dashboard.",
-        "disk": "~40 MB", "language": "C",
-        "requires_db": False, "color": "from-green-600/25 to-green-900/10 border-green-700/40",
-    },
-    "zabbix": {
-        "id": "zabbix", "category": "monitoring",
-        "name": "Zabbix", "version": "6.x (latest)",
-        "description": "Enterprise-grade monitoring solution for networks, servers, cloud and applications. Triggers, escalations, and customisable dashboards.",
-        "disk": "~55 MB", "language": "PHP / C",
-        "requires_db": True, "color": "from-red-600/25 to-red-900/10 border-red-700/40",
     },
 }
 
@@ -419,7 +395,7 @@ async def list_my_installs(user=Depends(get_current_user), db: AsyncSession = De
 
 
 @router.get("/installed/{domain}")
-async def list_installed(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db_dep)):
+async def list_installed(domain: str, row: Domain = Depends(require_domain_access), db: AsyncSession = Depends(get_db_dep)):
     """List installed apps for a domain — DB-backed with container fallback."""
     result = await db.execute(
         select(InstalledApp)
@@ -439,13 +415,10 @@ async def list_installed(domain: str, user=Depends(get_current_user), db: AsyncS
             ]
         }
     # Fall back to container API for legacy installs not yet in DB
-    url = _container_api_url(domain, "/install/list")
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.get(url, headers={"Authorization": f"Bearer {_get_token(domain)}"})
-            return r.json()
-        except Exception:
-            return {"apps": []}
+    try:
+        return await call_container("GET", domain, "/install/list", site_token(row))
+    except HTTPException:
+        return {"apps": []}
 
 
 class InstallRequest(BaseModel):
@@ -467,9 +440,10 @@ async def start_install(req: InstallRequest, user=Depends(get_current_user), db:
         raise HTTPException(400, f"Unknown app: {req.app_id}")
 
     app = APP_CATALOG[req.app_id]
+    row = await get_domain_for_user(req.domain, user, db)
 
     # Auto-generate credentials if not supplied
-    safe_name = req.domain.replace(".", "_").replace("-", "_")[:16]
+    safe_name = db_name_for(req.domain)[:16]
     db_name = req.db_name or f"{safe_name}_{req.app_id[:4]}"
     db_user = req.db_user or f"{safe_name[:10]}_{req.app_id[:3]}"
     db_pass = req.db_pass or _rand_pass(24)
@@ -489,102 +463,85 @@ async def start_install(req: InstallRequest, user=Depends(get_current_user), db:
         },
     }
 
-    url = _container_api_url(req.domain, "/install")
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.post(url, json=payload,
-                             headers={"Authorization": f"Bearer {_get_token(req.domain)}"})
-            r.raise_for_status()
-            data = r.json()
-            # Register a virtual subdomain in PowerDNS so the service is
-            # accessible as {app_id}.{domain} from outside the server.
-            # Use a short UUID as the subdomain prefix for uniqueness.
-            vdns_id  = uuid.uuid4().hex[:8]
-            vdns_host = await register_vdns(req.domain, f"{vdns_id}.{req.app_id}")
-            vdns_url  = f"https://{vdns_host}"
+    data = await call_container("POST", req.domain, "/install", site_token(row), json=payload)
 
-            # Add an /etc/hosts entry so the local machine can resolve the vdns
-            _hosts_add(vdns_host)
+    # Register a virtual subdomain in PowerDNS so the service is
+    # accessible as {app_id}.{domain} from outside the server.
+    # Use a short UUID as the subdomain prefix for uniqueness.
+    vdns_id  = uuid.uuid4().hex[:8]
+    vdns_host = await register_vdns(req.domain, f"{vdns_id}.{req.app_id}")
+    vdns_url  = f"https://{vdns_host}"
 
-            # Persist installation record to DB (upsert: remove old, insert new)
-            try:
-                await db.execute(
-                    delete(InstalledApp).where(
-                        InstalledApp.domain_name == req.domain,
-                        InstalledApp.app_id == req.app_id,
-                    )
-                )
-                record = InstalledApp(
-                    owner_id     = user.id,
-                    domain_name  = req.domain,
-                    app_id       = req.app_id,
-                    app_name     = app.get("name", req.app_id),
-                    app_version  = app.get("version"),
-                    install_path = req.install_path,
-                    vdns         = vdns_url,
-                    admin_url    = data.get("result", {}).get("admin_url") if isinstance(data.get("result"), dict) else None,
-                    status       = "installed",
-                )
-                db.add(record)
-                await db.commit()
-                import asyncio as _asyncio
-                _asyncio.create_task(notify_push(
-                    db,
-                    type    = "app_installed",
-                    title   = f"App installed: {app.get('name', req.app_id)} on {req.domain}",
-                    message = f"'{app.get('name', req.app_id)}' was installed on {req.domain} by {user.username}.",
-                    details = {
-                        "App":     app.get("name", req.app_id),
-                        "Domain":  req.domain,
-                        "Path":    req.install_path or "/",
-                        "URL":     vdns_url,
-                        "By":      user.username,
-                    },
-                ))
-            except Exception:
-                await db.rollback()
+    # Add an /etc/hosts entry so the local machine can resolve the vdns
+    await asyncio.to_thread(_hosts_add, vdns_host)
 
-            # Return job_id plus the generated credentials so the frontend can display them
-            return {
-                **data,
-                "vdns":      vdns_url,
-                "vdns_host": vdns_host,
-                "generated": {
-                    "db_name":    db_name,
-                    "db_user":    db_user,
-                    "db_pass":    db_pass,
-                    "admin_pass": admin_pass,
-                },
-            }
-        except httpx.HTTPStatusError as e:
-            raise HTTPException(502, f"Container error: {e.response.text}")
-        except Exception as e:
-            raise HTTPException(502, f"Container unreachable: {e}")
+    # Persist installation record to DB (upsert: remove old, insert new)
+    try:
+        await db.execute(
+            delete(InstalledApp).where(
+                InstalledApp.domain_name == req.domain,
+                InstalledApp.app_id == req.app_id,
+            )
+        )
+        record = InstalledApp(
+            owner_id     = row.owner_id,
+            domain_name  = req.domain,
+            app_id       = req.app_id,
+            app_name     = app.get("name", req.app_id),
+            app_version  = app.get("version"),
+            install_path = req.install_path,
+            vdns         = vdns_url,
+            admin_url    = data.get("result", {}).get("admin_url") if isinstance(data.get("result"), dict) else None,
+            status       = "installed",
+        )
+        db.add(record)
+        await db.commit()
+        spawn(notify_push(
+            type    = "app_installed",
+            title   = f"App installed: {app.get('name', req.app_id)} on {req.domain}",
+            message = f"'{app.get('name', req.app_id)}' was installed on {req.domain} by {user.username}.",
+            details = {
+                "App":     app.get("name", req.app_id),
+                "Domain":  req.domain,
+                "Path":    req.install_path or "/",
+                "URL":     vdns_url,
+                "By":      user.username,
+            },
+        ))
+    except Exception:
+        await db.rollback()
+
+    # Return job_id plus the generated credentials so the frontend can display them
+    return {
+        **data,
+        "vdns":      vdns_url,
+        "vdns_host": vdns_host,
+        "generated": {
+            "db_name":    db_name,
+            "db_user":    db_user,
+            "db_pass":    db_pass,
+            "admin_pass": admin_pass,
+        },
+    }
 
 
 @router.get("/install/status/{domain}/{job_id}")
-async def install_status(domain: str, job_id: str, _user=Depends(get_current_user)):
-    url = _container_api_url(domain, f"/install/status/{job_id}")
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.get(url, headers={"Authorization": f"Bearer {_get_token(domain)}"})
-            return r.json()
-        except Exception as e:
-            raise HTTPException(502, str(e))
+async def install_status(domain: str, job_id: str, row: Domain = Depends(require_domain_access)):
+    if not re.fullmatch(r"[0-9a-f]{1,64}", job_id):
+        raise HTTPException(400, "Invalid job id")
+    return await call_container("GET", domain, f"/install/status/{job_id}", site_token(row))
+
+
+def _known_app(app_id: str) -> None:
+    if app_id not in APP_CATALOG:
+        raise HTTPException(404, f"Unknown app: {app_id}")
 
 
 @router.delete("/installed/{domain}/{app_id}")
-async def remove_app(domain: str, app_id: str, _user=Depends(get_current_user), db: AsyncSession = Depends(get_db_dep)):
+async def remove_app(domain: str, app_id: str, site: Domain = Depends(require_domain_access), db: AsyncSession = Depends(get_db_dep)):
     """Remove an installed app from the domain container."""
-    url = _container_api_url(domain, f"/install/{app_id}")
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.delete(url, headers={"Authorization": f"Bearer {_get_token(domain)}"})
-            r.raise_for_status()
-        except httpx.HTTPStatusError as e:
-            raise HTTPException(e.response.status_code, e.response.text)
-        except Exception as e:
-            raise HTTPException(502, str(e))
+    _known_app(app_id)
+    await call_container("DELETE", domain, f"/install/{app_id}", site_token(site))
     # Mark as removed in DB
     result = await db.execute(
         select(InstalledApp).where(InstalledApp.domain_name == domain, InstalledApp.app_id == app_id)
@@ -598,38 +555,22 @@ async def remove_app(domain: str, app_id: str, _user=Depends(get_current_user), 
         if row.vdns:
             # row.vdns looks like "https://a1b2c3d4.wordpress.example.com"
             hostname = row.vdns.replace("https://", "").replace("http://", "").split("/")[0]
-            _hosts_remove(hostname)
+            await asyncio.to_thread(_hosts_remove, hostname)
     return {"ok": True}
 
 
 @router.post("/installed/{domain}/{app_id}/repair")
-async def repair_app(domain: str, app_id: str, _user=Depends(get_current_user)):
+async def repair_app(domain: str, app_id: str, site: Domain = Depends(require_domain_access)):
     """Repair (re-configure) an installed app without wiping data."""
-    url = _container_api_url(domain, f"/install/{app_id}/repair")
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.post(url, headers={"Authorization": f"Bearer {_get_token(domain)}"})
-            r.raise_for_status()
-            return r.json()
-        except httpx.HTTPStatusError as e:
-            raise HTTPException(e.response.status_code, e.response.text)
-        except Exception as e:
-            raise HTTPException(502, str(e))
+    _known_app(app_id)
+    return await call_container("POST", domain, f"/install/{app_id}/repair", site_token(site), timeout=300)
 
 
 @router.post("/installed/{domain}/{app_id}/reset")
-async def reset_app(domain: str, app_id: str, _user=Depends(get_current_user)):
+async def reset_app(domain: str, app_id: str, site: Domain = Depends(require_domain_access)):
     """Reset an installed app — wipes all app data and reinstalls from scratch."""
-    url = _container_api_url(domain, f"/install/{app_id}/reset")
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.post(url, headers={"Authorization": f"Bearer {_get_token(domain)}"})
-            r.raise_for_status()
-            return r.json()
-        except httpx.HTTPStatusError as e:
-            raise HTTPException(e.response.status_code, e.response.text)
-        except Exception as e:
-            raise HTTPException(502, str(e))
+    _known_app(app_id)
+    return await call_container("POST", domain, f"/install/{app_id}/reset", site_token(site), timeout=300)
 
 
 # ── Config templates catalog ──────────────────────────────────────────────────
@@ -930,7 +871,8 @@ class ApplyTemplateRequest(BaseModel):
 
 
 @router.post("/templates/apply")
-async def apply_template(req: ApplyTemplateRequest, user=Depends(get_current_user)):
+async def apply_template(req: ApplyTemplateRequest, user=Depends(get_current_user), db: AsyncSession = Depends(get_db_dep)):
+    row = await get_domain_for_user(req.domain, user, db)
     tmpl = CONFIG_TEMPLATES.get(req.template_id)
     if not tmpl:
         raise HTTPException(400, f"Unknown template: {req.template_id}")
@@ -946,38 +888,8 @@ async def apply_template(req: ApplyTemplateRequest, user=Depends(get_current_use
     else:
         raise HTTPException(400, f"Unknown applies_to: {applies_to}")
 
-    url = _container_api_url(req.domain, endpoint)
-    async with panel_client(verify=_TLS_VERIFY, timeout=TIMEOUT) as c:
-        try:
-            r = await c.post(url, json=payload,
-                             headers={"Authorization": f"Bearer {_get_token(req.domain)}"})
-            r.raise_for_status()
-            return {"ok": True, "applied": req.template_id}
-        except httpx.HTTPStatusError as e:
-            raise HTTPException(502, f"Container error: {e.response.text}")
-        except Exception as e:
-            raise HTTPException(502, str(e))
-
-
-# ── Internal helper ───────────────────────────────────────────────────────────
-
-def _get_token(domain: str) -> str:
-    """Retrieve the container API token for a domain."""
-    import os, pathlib, re
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        raise ValueError("Invalid domain name")
-    safe_domain = re.sub(r'[^a-zA-Z0-9_.-]', '_', domain)
-    base_dir = pathlib.Path("/var/tokens").resolve()
-    token_file = (base_dir / f"{safe_domain}.token").resolve()
-    try:
-        import os as _os
-        if _os.path.commonpath([str(base_dir), str(token_file)]) != str(base_dir):
-            raise ValueError("Path traversal detected")
-    except ValueError:
-        raise ValueError("Path traversal detected")
-    if token_file.exists():
-        return token_file.read_text().strip()
-    return os.environ.get("CONTAINER_API_TOKEN", "")
+    await call_container("POST", req.domain, endpoint, site_token(row), json=payload)
+    return {"ok": True, "applied": req.template_id}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1045,10 +957,40 @@ _APP_DOWNLOADS = {
     "monica":       ("https://github.com/monicahq/monica/releases/download/v4.1.2/monica-v4.1.2.tar.bz2",                                             "monica.tar.bz2"),
     "yourls":       ("https://github.com/YOURLS/YOURLS/archive/refs/tags/1.10.4.zip",                                                                "yourls.zip"),
     "grafana":      ("https://dl.grafana.com/oss/release/grafana-10.4.2.linux-amd64.tar.gz",                                                          "grafana.tar.gz"),
-    "netdata":      ("https://github.com/netdata/netdata/releases/download/v1.45.0/netdata-v1.45.0.tar.gz",                                           "netdata.tar.gz"),
 }
 
 _cache_lock = threading.Lock()
+
+
+class _ChecksumChanged(Exception):
+    pass
+
+
+def _record_checksum(filename: str, path: Path, url: str) -> str:
+    """Store the SHA-256 of a freshly downloaded archive in checksums.json.
+
+    Site containers read that file to verify the shared cache. A release URL that names
+    a fixed version must always give the same file, so a change there is refused.
+    """
+    with open(path, "rb") as fh:
+        digest = hashlib.file_digest(fh, "sha256").hexdigest()
+    store = APP_CACHE_DIR / "checksums.json"
+    try:
+        known = json.loads(store.read_text())
+    except (OSError, ValueError):
+        known = {}
+    pins = known.setdefault("_pinned_urls", {})
+    if re.search(r"\d+\.\d+", url):
+        if pins.setdefault(url, digest) != digest:
+            raise _ChecksumChanged(
+                f"{filename}: the file at its release URL has changed since it was first "
+                "downloaded, so the new copy was not used"
+            )
+    known[filename] = digest
+    tmp = store.with_suffix(".tmp")
+    tmp.write_text(json.dumps(known, indent=2))
+    os.replace(tmp, store)
+    return digest
 
 
 def _cache_app(app_id: str) -> dict:
@@ -1072,6 +1014,7 @@ def _cache_app(app_id: str) -> dict:
             with urllib.request.urlopen(req, timeout=180) as resp, open(str(tmp), "wb") as fh:
                 shutil.copyfileobj(resp, fh)
             size = tmp.stat().st_size
+            checksum = _record_checksum(filename, tmp, url)
             shutil.move(str(tmp), str(dest))
             # Keep a versioned timestamped copy
             ts_str = str(int(time.time()))
@@ -1084,18 +1027,19 @@ def _cache_app(app_id: str) -> dict:
             # Write to DB (sync, runs inside a thread already)
             _db_record_cached(app_id, url, filename, versioned_name, size)
 
-            return {"ok": True, "app_id": app_id, "filename": filename, "size_kb": size // 1024}
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).exception("Error caching app: %s", app_id)
+            return {"ok": True, "app_id": app_id, "filename": filename, "size_kb": size // 1024, "sha256": checksum}
+        except _ChecksumChanged as exc:
+            tmp.unlink(missing_ok=True)
+            log.error("%s", exc)
+            return {"ok": False, "app_id": app_id, "error": str(exc)}
+        except Exception:
+            log.exception("Error caching app: %s", app_id)
             tmp.unlink(missing_ok=True)
             return {"ok": False, "app_id": app_id, "error": "Internal server error during app caching"}
 
 
 def _db_record_cached(app_id: str, url: str, canonical: str, versioned: str, size: int):
     """Write/update the DB records for a freshly cached app. Runs synchronously."""
-    import asyncio
-    from sqlalchemy import select as _sel, delete as _del
     from sqlalchemy.orm import Session
     from sqlalchemy import create_engine
     from app.models.app_cache import AppCacheEntry
@@ -1205,7 +1149,7 @@ async def refresh_one_cache(app_id: str, _=Depends(require_admin)):
     """Download/refresh the cache for a single app (synchronous — waits for download)."""
     if app_id not in _APP_DOWNLOADS:
         raise HTTPException(404, f"Unknown app: {app_id}")
-    result = _cache_app(app_id)
+    result = await asyncio.to_thread(_cache_app, app_id)
     if not result["ok"]:
         raise HTTPException(500, result.get("error", "Download failed"))
     return result
@@ -1214,7 +1158,7 @@ async def refresh_one_cache(app_id: str, _=Depends(require_admin)):
 @router.delete("/cache/{app_id}")
 async def purge_app_cache(app_id: str, db=Depends(get_db_dep), _=Depends(require_admin)):
     """Remove all cached archives for an app (files + DB rows)."""
-    from sqlalchemy import select as _sel, delete as _del
+    from sqlalchemy import delete as _del
     from app.models.app_cache import AppCacheEntry
     if app_id not in _APP_DOWNLOADS:
         raise HTTPException(404, f"Unknown app: {app_id}")

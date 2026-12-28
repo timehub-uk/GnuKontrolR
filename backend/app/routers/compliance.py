@@ -36,17 +36,17 @@ Endpoints:
 """
 import csv
 import io
-import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
-from pydantic import BaseModel, EmailStr
-from sqlalchemy import select, delete as sql_delete
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin, require_superadmin
+from app.background import spawn
+from app.auth import get_current_user, require_admin, verify_password_async
 from app.database import get_db
 from app.models.user import User, Role
 from app.models.consent import ConsentRecord, ConsentTemplate
@@ -226,8 +226,7 @@ async def create_dsar(
     # Notify admins
     try:
         from app.notify import push as notify_push
-        import asyncio
-        asyncio.create_task(notify_push(
+        spawn(notify_push(
             db, type="dsar_submitted",
             title=f"DSAR submitted: {body.request_type}",
             message=f"User '{current.username}' requested: {body.request_type}",
@@ -334,6 +333,9 @@ async def respond_dsar(
 # RIGHT TO ERASURE (GDPR Art. 17)
 # ═════════════════════════════════════════════════════════════════════════════
 
+ERASURE_GRACE_DAYS = 7
+
+
 class ErasureRequest(BaseModel):
     confirmation: str  # must equal "DELETE MY ACCOUNT"
     password: str      # re-authentication
@@ -354,8 +356,7 @@ async def request_erasure(
     if body.confirmation != "DELETE MY ACCOUNT":
         raise HTTPException(400, 'Please type "DELETE MY ACCOUNT" to confirm')
 
-    from app.auth import verify_password as _verify_pass
-    if not _verify_pass(body.password, current.hashed_password):
+    if not await verify_password_async(body.password, current.hashed_password):
         raise HTTPException(400, "Invalid password")
 
     # Create a DSAR for the erasure
@@ -370,6 +371,8 @@ async def request_erasure(
     # Schedule a grace period marker (7 days before actual deletion)
     current.is_active = False
     current.is_suspended = True
+    current.erasure_requested = True
+    current.erasure_scheduled = datetime.now(timezone.utc) + timedelta(days=ERASURE_GRACE_DAYS)
     await db.commit()
 
     return {
@@ -385,10 +388,10 @@ async def request_erasure(
 
 @router.post("/erasure/confirm")
 async def confirm_erasure(
-    current: User = Depends(get_current_user),
+    current: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Admin: immediately process pending erasure requests (manual trigger)."""
+    """Admin: process erasure requests whose grace period has ended."""
     result = await db.execute(
         select(DataSubjectRequest).where(
             DataSubjectRequest.request_type == "erasure",
@@ -397,10 +400,18 @@ async def confirm_erasure(
     )
     dsars = result.scalars().all()
 
-    purged = 0
+    purged = waiting = 0
+    now = datetime.now(timezone.utc)
     for dsar in dsars:
         user = await db.get(User, dsar.user_id)
         if user:
+            due = user.erasure_scheduled or (dsar.requested_at + timedelta(days=ERASURE_GRACE_DAYS))
+            if due.replace(tzinfo=due.tzinfo or timezone.utc) > now:
+                waiting += 1
+                continue
+            if user.role == Role.superadmin and current.role != Role.superadmin:
+                waiting += 1
+                continue
             # Anonymize user data
             user.username = f"deleted_user_{user.id}"
             user.email = f"deleted_{user.id}@deleted.local"
@@ -426,7 +437,7 @@ async def confirm_erasure(
         purged += 1
 
     await db.commit()
-    return {"ok": True, "purged": purged}
+    return {"ok": True, "purged": purged, "waiting": waiting}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -720,8 +731,7 @@ async def create_breach(
     if body.severity in ("critical", "high"):
         try:
             from app.notify import push as notify_push
-            import asyncio
-            asyncio.create_task(notify_push(
+            spawn(notify_push(
                 db, type="breach_detected",
                 title=f"[{body.severity.upper()}] Breach: {body.title}",
                 message=f"Severity: {body.severity}, Affected users: {body.affected_users}",
@@ -777,7 +787,6 @@ async def send_breach_notification(
     # Notify DPA (within 72 hours for GDPR)
     try:
         from app.notify import push as notify_push
-        import asyncio
         await notify_push(
             db, type="breach_dpa",
             title=f"DPA Notification: {breach.title}",

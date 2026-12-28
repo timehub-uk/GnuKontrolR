@@ -19,26 +19,18 @@ Each AI container has:
 Admin-only management; start/stop triggered automatically by ai.py.
 Uses the Docker HTTP API via docker-api-proxy (no docker.sock).
 """
-import asyncio
 import logging
-import os
 import re
-import secrets
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import require_admin, get_current_user
-from app.database import get_db
+from app.auth import require_admin
 from app.docker_client import (
     list_containers, inspect_container, create_container,
     start_container, stop_container, remove_container,
     exec_run,
 )
-from app.models.user import User, Role
+from app.models.user import User
 
 router = APIRouter(prefix="/api/ai-containers", tags=["ai-containers"])
 log = logging.getLogger("webpanel")

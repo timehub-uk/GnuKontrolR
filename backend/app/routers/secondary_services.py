@@ -12,7 +12,6 @@ import os
 import secrets
 import string
 from datetime import datetime, timezone
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -21,10 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import require_admin
 from app.database import get_db
-from app.docker_client import (
-    inspect_container, create_container, start_container,
-    stop_container, remove_container, container_logs, exec_run_sync,
-)
 from app.models.secondary_service import SecondaryService
 from app.models.secondary_service_blob import SecondaryServiceBlob
 
@@ -201,6 +196,8 @@ SECONDARY_CATALOGUE: dict[str, dict] = {
         "config_schema": [
             {"key": "port", "label": "Web UI Port", "type": "number", "default": 5001, "required": True,
              "description": "Port for the Media Dump web interface"},
+            {"key": "password", "label": "Password", "type": "password", "required": True,
+             "description": "Password for the Media Dump API (any user name). Left empty, a random one is made"},
         ],
         "web_port": "{{port}}",
         "description_full": "Media Dump is an automated file scaler and transcoder. Upload any video or audio file, and it dynamically converts it to 720p and 1080p video profiles, plus 48kbps, 96kbps, and 128kbps audio profiles, organized inside a unique folder named by UUID.",
@@ -224,8 +221,6 @@ def _substitute(template: str, config: dict) -> str:
 def _container_state(container_name: str) -> str:
     """Return Docker container state via Docker API."""
     try:
-        info = inspect_container(container_name)
-        # Since inspect_container is async but we're sync, use wrapper
         import httpx
         with httpx.Client(timeout=5, verify=False) as client:
             from app.docker_client import DOCKER_API_URL
@@ -245,28 +240,8 @@ def _container_state(container_name: str) -> str:
         return "unknown"
 
 
-def _container_port(container_name: str, container_port: int) -> Optional[str]:
-    """Return the host port mapping for a container port, or None."""
-    try:
-        import httpx
-        from app.docker_client import DOCKER_API_URL
-        with httpx.Client(timeout=5, verify=False) as client:
-            resp = client.get(f"{DOCKER_API_URL}/containers/{container_name}/json")
-            if resp.status_code != 200:
-                return None
-            info = resp.json()
-            ports = info.get("NetworkSettings", {}).get("Ports", {})
-            mapping = ports.get(f"{container_port}/tcp")
-            if mapping and len(mapping) > 0:
-                return mapping[0].get("HostPort")
-    except Exception:
-        pass
-    return None
-
-
 async def _ensure_secondary_table(db: AsyncSession) -> None:
     """Create secondary_service records for any missing catalogue entries."""
-    from sqlalchemy import text
     for key, info in SECONDARY_CATALOGUE.items():
         existing = await db.execute(
             select(SecondaryService).where(SecondaryService.key == key)
@@ -309,7 +284,7 @@ def _build_container_config(key: str, config: dict) -> dict:
         host_port = _substitute(str(host_port), config)
         proto = pm.get("protocol", "tcp")
         cp = f"{pm['container_port']}/{proto}"
-        port_bindings[cp] = [{"HostIp": "0.0.0.0", "HostPort": str(host_port)}]
+        port_bindings[cp] = [{"HostIp": pm.get("host_ip", "0.0.0.0"), "HostPort": str(host_port)}]
         exposed_ports[cp] = {}
 
     # Volumes
@@ -431,7 +406,7 @@ def _enrich_catalogue() -> None:
             {"config_key": "srt_port", "container_port": 8890, "default_host_port": 8890, "protocol": "udp"},
         ],
         "mediadump": [
-            {"config_key": "port", "container_port": 5001, "default_host_port": 5001},
+            {"config_key": "port", "container_port": 5001, "default_host_port": 5001, "host_ip": "127.0.0.1"},
         ],
     }
 
@@ -501,6 +476,7 @@ def _enrich_catalogue() -> None:
         ],
         "mediadump": [
             {"var_name": "HOME", "config_key": "_home", "default": "/tmp"},
+            {"var_name": "MEDIADUMP_PASSWORD", "config_key": "password"},
         ],
     }
 
@@ -589,7 +565,7 @@ async def list_secondary_services(
         state = "not installed"
         port = None
         if row.enabled and row.container_name:
-            state = _container_state(row.container_name)
+            state = await asyncio.to_thread(_container_state, row.container_name)
             # Try to get web port from config
             try:
                 cfg = json.loads(row.config) if row.config else {}
@@ -628,7 +604,6 @@ async def get_service_config(
     if not entry:
         raise HTTPException(404, f"Unknown secondary service: {key}")
 
-    db = None
     saved_config = {}
     try:
         from app.database import AsyncSessionLocal
@@ -694,7 +669,7 @@ async def enable_secondary_service(
 
     # Build container config
     try:
-        container_config = _build_container_config(key, config)
+        _build_container_config(key, config)   # reports bad settings before anything is changed
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -899,66 +874,6 @@ async def disable_secondary_service(
     return {"ok": True, "key": key, "message": f"{svc.name} disabled and container removed"}
 
 
-@router.post("/{key}/{action}")
-async def control_secondary_service(
-    key: str,
-    action: str,
-    db: AsyncSession = Depends(get_db),
-    _=Depends(require_admin),
-):
-    """Start, stop, or restart an enabled secondary service container."""
-    if action not in ("start", "stop", "restart"):
-        raise HTTPException(400, "action must be start, stop, or restart")
-
-    result = await db.execute(
-        select(SecondaryService).where(SecondaryService.key == key)
-    )
-    svc = result.scalar_one_or_none()
-    if not svc:
-        raise HTTPException(404, f"Unknown secondary service: {key}")
-    if not svc.enabled or not svc.container_name:
-        raise HTTPException(409, f"{svc.name} is not enabled")
-
-    container = svc.container_name
-    loop = asyncio.get_running_loop()
-
-    def _control():
-        import httpx
-        from app.docker_client import DOCKER_API_URL
-        with httpx.Client(timeout=30, verify=False) as client:
-            # For start, check if container exists
-            if action == "start":
-                insp_resp = client.get(f"{DOCKER_API_URL}/containers/{container}/json")
-                if insp_resp.status_code == 404:
-                    # Container was removed, need to re-create it from saved config
-                    try:
-                        config = json.loads(svc.config) if svc.config else {}
-                        container_config = _build_container_config(key, config)
-                        # Create
-                        c_resp = client.post(
-                            f"{DOCKER_API_URL}/containers/create",
-                            params={"name": container},
-                            json=container_config,
-                        )
-                        if c_resp.status_code not in (200, 201):
-                            return c_resp, c_resp.text[:300]
-                    except Exception as e:
-                        return None, str(e)
-
-            # Start/stop/restart
-            resp = client.post(f"{DOCKER_API_URL}/containers/{container}/{action}")
-            if resp.status_code not in (200, 204):
-                return resp, resp.text[:300]
-            return resp, ""
-
-    r, err = await loop.run_in_executor(None, _control)
-    if err:
-        return {"ok": False, "error": err}, 500
-
-    # Bust cache on next list
-    return {"ok": True, "key": key, "action": action}
-
-
 @router.post("/{key}/configure")
 async def configure_secondary_service(
     key: str,
@@ -1061,7 +976,7 @@ async def cache_secondary_service_image(
     else:
         blob_entry.filename = f"{key}_image.tar"
         blob_entry.blob_data = blob_bytes
-        blob_entry.updated_at = datetime.utcnow()
+        blob_entry.updated_at = datetime.now(timezone.utc)
 
     await db.commit()
 
@@ -1071,3 +986,63 @@ async def cache_secondary_service_image(
         "message": f"Successfully pulled and cached {image_name} as blob in DB",
         "size_bytes": len(blob_bytes),
     }
+
+
+# Last, because its path also matches /{key}/configure and /{key}/cache
+@router.post("/{key}/{action}")
+async def control_secondary_service(
+    key: str,
+    action: str,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin),
+):
+    """Start, stop, or restart an enabled secondary service container."""
+    if action not in ("start", "stop", "restart"):
+        raise HTTPException(400, "action must be start, stop, or restart")
+
+    result = await db.execute(
+        select(SecondaryService).where(SecondaryService.key == key)
+    )
+    svc = result.scalar_one_or_none()
+    if not svc:
+        raise HTTPException(404, f"Unknown secondary service: {key}")
+    if not svc.enabled or not svc.container_name:
+        raise HTTPException(409, f"{svc.name} is not enabled")
+
+    container = svc.container_name
+    loop = asyncio.get_running_loop()
+
+    def _control():
+        import httpx
+        from app.docker_client import DOCKER_API_URL
+        with httpx.Client(timeout=30, verify=False) as client:
+            # For start, check if container exists
+            if action == "start":
+                insp_resp = client.get(f"{DOCKER_API_URL}/containers/{container}/json")
+                if insp_resp.status_code == 404:
+                    # Container was removed, need to re-create it from saved config
+                    try:
+                        config = json.loads(svc.config) if svc.config else {}
+                        container_config = _build_container_config(key, config)
+                        # Create
+                        c_resp = client.post(
+                            f"{DOCKER_API_URL}/containers/create",
+                            params={"name": container},
+                            json=container_config,
+                        )
+                        if c_resp.status_code not in (200, 201):
+                            return c_resp, c_resp.text[:300]
+                    except Exception as e:
+                        return None, str(e)
+
+            # Start/stop/restart
+            resp = client.post(f"{DOCKER_API_URL}/containers/{container}/{action}")
+            if resp.status_code not in (200, 204, 304):
+                return resp, resp.text[:300]
+            return resp, ""
+
+    _, err = await loop.run_in_executor(None, _control)
+    if err:
+        log.error("Could not %s %s: %s", action, container, err)
+        raise HTTPException(502, f"Could not {action} {svc.name}: {err}")
+    return {"ok": True, "key": key, "action": action}

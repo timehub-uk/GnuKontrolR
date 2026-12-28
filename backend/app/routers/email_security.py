@@ -11,12 +11,13 @@ Admin-only configuration endpoints; users can view their domain's events.
 """
 import asyncio
 import ipaddress
+import hmac
 import socket
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Header as _Header
 from pydantic import BaseModel
-from sqlalchemy import select, delete as sql_delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import require_admin, get_current_user
@@ -178,60 +179,41 @@ async def check_ip(
         select(DnsblList).where(DnsblList.enabled == True)
     )).scalars().all()
 
-    results = []
-    tasks = []
+    now = datetime.now(timezone.utc)
+    known = {row.dnsbl_zone: row for row in (await db.execute(
+        select(DnsblCheckResult).where(DnsblCheckResult.ip == body.ip)
+    )).scalars()}
 
-    async def _check_one(dnsbl: DnsblList):
-        # Try cache first
-        if body.use_cache:
-            cached = (await db.execute(
-                select(DnsblCheckResult).where(
-                    DnsblCheckResult.ip == body.ip,
-                    DnsblCheckResult.dnsbl_zone == dnsbl.zone,
-                    DnsblCheckResult.expires_at > datetime.now(timezone.utc),
-                )
-            )).scalar_one_or_none()
-            if cached:
-                return {"zone": dnsbl.zone, "name": dnsbl.name, "listed": cached.listed,
-                        "return_code": cached.return_code, "cached": True}
+    def _fresh(zone: str) -> bool:
+        row = known.get(zone)
+        # SQLite returns naive UTC times
+        return bool(body.use_cache and row and row.expires_at.replace(tzinfo=timezone.utc) > now)
 
-        return_code = await _dns_lookup(reversed_ip, dnsbl.zone)
-        listed = return_code is not None
-
-        # Cache for 1 hour
-        existing = (await db.execute(
-            select(DnsblCheckResult).where(
-                DnsblCheckResult.ip == body.ip,
-                DnsblCheckResult.dnsbl_zone == dnsbl.zone,
-            )
-        )).scalar_one_or_none()
-        if existing:
-            existing.listed = listed
-            existing.return_code = return_code
-            existing.checked_at = datetime.now(timezone.utc)
-            existing.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-        else:
-            db.add(DnsblCheckResult(
-                ip=body.ip,
-                dnsbl_zone=dnsbl.zone,
-                listed=listed,
-                return_code=return_code,
-                checked_at=datetime.now(timezone.utc),
-                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-            ))
-        await db.commit()
-
-        return {"zone": dnsbl.zone, "name": dnsbl.name, "listed": listed,
-                "return_code": return_code, "cached": False}
-
-    # Run all checks concurrently (capped at 10 simultaneous DNS queries)
+    # At most 10 DNS queries at a time
     sem = asyncio.Semaphore(10)
-    async def _guarded(dnsbl):
-        async with sem:
-            return await _check_one(dnsbl)
 
-    results = await asyncio.gather(*[_guarded(d) for d in lists], return_exceptions=True)
-    clean_results = [r for r in results if isinstance(r, dict)]
+    async def _lookup(zone: str) -> str | None:
+        async with sem:
+            return await _dns_lookup(reversed_ip, zone)
+
+    stale = [d.zone for d in lists if not _fresh(d.zone)]
+    answers = dict(zip(stale, await asyncio.gather(*(_lookup(zone) for zone in stale))))
+    for zone, return_code in answers.items():
+        row = known.get(zone)
+        if row is None:
+            row = known[zone] = DnsblCheckResult(ip=body.ip, dnsbl_zone=zone)
+            db.add(row)
+        row.listed = return_code is not None
+        row.return_code = return_code
+        row.checked_at = now
+        row.expires_at = now + timedelta(hours=1)
+    await db.commit()
+
+    clean_results = [
+        {"zone": d.zone, "name": d.name, "listed": known[d.zone].listed,
+         "return_code": known[d.zone].return_code, "cached": d.zone not in answers}
+        for d in lists
+    ]
     blacklisted = [r for r in clean_results if r.get("listed")]
 
     return {
@@ -360,9 +342,8 @@ async def _verify_container_token(authorization: str = _Header(None, alias="Auth
     """Verify the CONTAINER_API_TOKEN is present in the Authorization header.
     Used for endpoints called by containers on the internal network."""
     from app.http_client import CONTAINER_API_TOKEN as _global_token
-    if not _global_token:
-        return  # No token configured — allow (backward compat)
-    if authorization and authorization.startswith("Bearer ") and authorization[7:] == _global_token:
+    expected = f"Bearer {_global_token}".encode()
+    if _global_token and hmac.compare_digest((authorization or "").encode(), expected):
         return
     raise HTTPException(403, "Invalid or missing container API token")
 

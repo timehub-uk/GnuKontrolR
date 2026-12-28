@@ -1,39 +1,43 @@
 """
-Shared httpx client factory with container API request signing.
-All outbound requests from the panel identify as GnuKontrolR-Browser.
-Container API calls get HMAC-signed request/response pairs to prevent MITM.
+Shared httpx client factory.
+
+Outbound requests from the panel identify as GnuKontrolR-Browser. Requests to a site
+container's API (port 9000) are also signed with that site's own API token, and the
+signature on the answer is checked.
+
+Signature format, shared with docker/site-template/container_api.py:
+  request   HMAC-SHA256(token, METHOD | path | request id | body)
+  response  HMAC-SHA256(token, request id | body)
+The request id is "<unix time>.<32 hex digits>", so the container can refuse old ones.
 """
-import hmac
 import hashlib
-import json
+import hmac
 import os
 import secrets
-from typing import Optional
+import time
 
 import httpx
 
 PANEL_UA = "GnuKontrolR-Browser/1.0"
+CONTAINER_API_PORT = 9000
+# Shared token: used by platform containers (mail events) and by sites created before
+# every site had its own token.
 CONTAINER_API_TOKEN = os.environ.get("CONTAINER_API_TOKEN", "")
 
 
-def _sign_data(key: str, *parts: bytes) -> str:
-    mac = hmac.new(key.encode(), b"", hashlib.sha256)
-    for p in parts:
-        mac.update(p)
-    return mac.hexdigest()
+def _sign(token: str, *parts: bytes) -> str:
+    return hmac.new(token.encode(), b"|".join(parts), hashlib.sha256).hexdigest()
 
 
 def sign_request(token: str, method: str, path: str, body: bytes = b"") -> tuple[str, str]:
     """Return (request_id, signature) for a unique signed request."""
-    request_id = secrets.token_hex(16)
-    sig = _sign_data(token, method.encode(), path.encode(), request_id.encode(), body)
-    return request_id, sig
+    request_id = f"{int(time.time())}.{secrets.token_hex(16)}"
+    return request_id, _sign(token, method.upper().encode(), path.encode(), request_id.encode(), body)
 
 
 def verify_response_signature(token: str, request_id: str, body: bytes, sig: str) -> bool:
     """Verify the container's response signature matches."""
-    expected = _sign_data(token, request_id.encode(), b"|", body)
-    return hmac.compare_digest(sig, expected)
+    return hmac.compare_digest(sig, _sign(token, request_id.encode(), body))
 
 
 def panel_client(**kwargs) -> httpx.AsyncClient:
@@ -44,33 +48,28 @@ def panel_client(**kwargs) -> httpx.AsyncClient:
 
 
 class _SignedClient(httpx.AsyncClient):
-    """AsyncClient that automatically signs container API requests and verifies
-    response signatures to prevent replay and MITM attacks."""
+    """AsyncClient that signs container API requests and checks the signed answers."""
 
-    async def request(self, method: str, url: str, **kwargs) -> httpx.Response:
-        is_container = "CONTAINER_API_TOKEN" in os.environ and CONTAINER_API_TOKEN
-        rid = ""
-        if is_container:
-            body = kwargs.get("content") or b""
-            if not body and "json" in kwargs:
-                body = json.dumps(kwargs["json"]).encode()
-            if isinstance(body, str):
-                body = body.encode()
-            rid, sig = sign_request(CONTAINER_API_TOKEN, method, url, body)
-            headers = dict(kwargs.pop("headers", {}))
-            headers["X-Request-Id"] = rid
-            headers["X-Signature"] = sig
-            kwargs["headers"] = headers
+    async def send(self, request: httpx.Request, *, stream: bool = False, **kwargs) -> httpx.Response:
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if request.url.port != CONTAINER_API_PORT or scheme != "Bearer" or not token:
+            return await super().send(request, stream=stream, **kwargs)
 
-        response = await super().request(method, url, **kwargs)
+        body = await request.aread()
+        request_id, sig = sign_request(token, request.method, request.url.path, body)
+        request.headers["X-Request-Id"] = request_id
+        request.headers["X-Signature"] = sig
+        response = await super().send(request, stream=stream, **kwargs)
 
-        if is_container:
-            resp_sig = response.headers.get("X-Response-Signature", "")
-            if resp_sig:
-                if not verify_response_signature(CONTAINER_API_TOKEN, rid, response.content, resp_sig):
-                    raise httpx.HTTPStatusError(
-                        "Response signature mismatch — possible MITM attack",
-                        request=response.request,
-                        response=response,
-                    )
+        # Streamed downloads are too large to buffer, so the container does not sign them
+        if stream:
+            return response
+        answer = response.headers.get("X-Response-Signature", "")
+        if not answer or not verify_response_signature(token, request_id, response.content, answer):
+            # A refused request (wrong token, proxy error) is reported by its status code
+            if response.is_success:
+                raise httpx.HTTPStatusError(
+                    "The container's answer has no valid signature",
+                    request=request, response=response,
+                )
         return response

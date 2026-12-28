@@ -16,7 +16,6 @@ import os
 import base64
 import logging
 from pathlib import Path
-from typing import Optional
 
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes

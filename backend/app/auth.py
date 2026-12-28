@@ -1,7 +1,11 @@
 """JWT authentication and password hashing."""
+import asyncio
+import hashlib
 import os
 import re
-from datetime import datetime, timedelta, timezone
+import secrets
+import time
+from datetime import timedelta
 from typing import Optional
 
 import jwt
@@ -10,9 +14,9 @@ from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from app.database import get_db
+from app.database import AsyncSessionLocal, get_db
 from app.models.user import User, Role
 from app.cache import get_redis
 
@@ -51,7 +55,20 @@ def hash_password(plain: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    try:
+        return pwd_context.verify(plain, hashed)
+    except ValueError:   # not a recognisable hash, e.g. an anonymised account
+        return False
+
+
+# bcrypt takes a few hundred milliseconds of CPU, so request handlers run it in
+# a worker thread instead of blocking every other request on the event loop.
+async def hash_password_async(plain: str) -> str:
+    return await asyncio.to_thread(hash_password, plain)
+
+
+async def verify_password_async(plain: str, hashed: str) -> bool:
+    return await asyncio.to_thread(verify_password, plain, hashed)
 
 
 def validate_password_strength(password: str) -> Optional[str]:
@@ -73,7 +90,9 @@ def validate_password_strength(password: str) -> Optional[str]:
 # ── Token helpers ─────────────────────────────────────────────────
 
 def create_token(data: dict, expires_delta: timedelta) -> str:
-    payload = {**data, "exp": datetime.now(timezone.utc) + expires_delta}
+    now = time.time()
+    payload = {**data, "iat": now, "jti": secrets.token_urlsafe(12),
+               "exp": int(now + expires_delta.total_seconds())}
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -84,9 +103,9 @@ def create_access_token(user_id: int, role: str, mfa_verified: bool = False) -> 
     )
 
 
-def create_refresh_token(user_id: int) -> str:
+def create_refresh_token(user_id: int, mfa_verified: bool = False) -> str:
     return create_token(
-        {"sub": str(user_id), "type": "refresh"},
+        {"sub": str(user_id), "type": "refresh", "mfa": mfa_verified},
         timedelta(days=REFRESH_EXPIRE),
     )
 
@@ -99,44 +118,125 @@ def create_mfa_token(user_id: int) -> str:
     )
 
 
-# ── Current user dependency ───────────────────────────────────────
+# ── Revocation ────────────────────────────────────────────────────
 
-async def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    credentials_exc = HTTPException(
+# A rotated refresh token stays usable for this long, so that two browser tabs
+# refreshing at the same moment do not log each other out.
+_ROTATION_GRACE = 10
+
+
+def _blacklist_key(token: str) -> str:
+    return "token:blacklisted:" + hashlib.sha256(token.encode()).hexdigest()
+
+
+async def blacklist_token(token: str, rotated: bool = False) -> bool:
+    """Revoke one token until it expires. Returns False when that was not possible."""
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        return True   # expired or invalid: nothing left to revoke
+    r = await get_redis()
+    if r is None:
+        return False
+    ttl = max(1, int(payload["exp"] - time.time()) + 1)
+    try:
+        # nx: a logout is never softened into a rotation, and a rotation keeps its first time
+        await r.set(_blacklist_key(token), str(time.time()) if rotated else "revoked",
+                    ex=ttl, nx=rotated)
+        return True
+    except Exception:
+        return False
+
+
+async def _is_blacklisted(token: str) -> bool:
+    r = await get_redis()
+    if r is None:
+        return False
+    try:
+        value = await r.get(_blacklist_key(token))
+    except Exception:
+        return False
+    if not value:
+        return False
+    try:
+        return time.time() - float(value) > _ROTATION_GRACE
+    except ValueError:
+        return True
+
+
+async def revoke_user_sessions(user_id: int) -> None:
+    """Invalidate every token issued to this user up to now. Works without Redis."""
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(User).where(User.id == user_id).values(sessions_valid_after=time.time()))
+        await db.commit()
+
+
+# ── Token validation ──────────────────────────────────────────────
+
+_MFA_REQUIRED_ROLES = {
+    r.strip() for r in os.environ.get("MFA_REQUIRED_ROLES", "admin,superadmin").split(",") if r.strip()
+}
+# Reachable before MFA is completed: enrolment itself, and the account endpoints it needs.
+_MFA_EXEMPT_PREFIXES = ("/api/mfa/", "/api/auth/")
+
+
+def mfa_required_for(user: User) -> bool:
+    return bool(user.mfa_enabled) or user.role.value in _MFA_REQUIRED_ROLES
+
+
+def _credentials_error() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired token",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    # Check Redis blacklist for logged-out tokens
-    r = await get_redis()
-    if r is not None:
-        try:
-            is_blocked = await r.get(f"token:blacklisted:{token}")
-            if is_blocked:
-                raise credentials_exc
-        except HTTPException:
-            raise
-        except Exception:
-            pass
 
+async def validate_token(token: str, db: AsyncSession, token_type: str = "access") -> tuple[User, dict]:
+    """Return (user, claims) for a live token of the given type, or raise 401.
+
+    Every way into the API goes through here, so expiry, logout, password
+    changes and account suspension apply equally to headers, cookies, event
+    streams and WebSockets.
+    """
+    if not token or await _is_blacklisted(token):
+        raise _credentials_error()
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        if payload.get("type") != "access":
-            raise credentials_exc
-        user_id: Optional[str] = payload.get("sub")
-        if user_id is None:
-            raise credentials_exc
-    except JWTError:
-        raise credentials_exc
+        if payload.get("type") != token_type:
+            raise _credentials_error()
+        user_id = int(payload["sub"])
+    except (JWTError, KeyError, TypeError, ValueError):
+        raise _credentials_error()
 
-    result = await db.execute(select(User).where(User.id == int(user_id)))
-    user = result.scalar_one_or_none()
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None or not user.is_active or user.is_suspended:
-        raise credentials_exc
+        raise _credentials_error()
+    if float(payload.get("iat") or 0) < (user.sessions_valid_after or 0):
+        raise _credentials_error()
+    return user, payload
+
+
+def enforce_mfa(user: User, claims: dict, path: str) -> None:
+    """Refuse a password-only session where MFA is required."""
+    if claims.get("mfa") or not mfa_required_for(user) or path.startswith(_MFA_EXEMPT_PREFIXES):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Multi-factor authentication is required for this account",
+        headers={"X-MFA-Required": "1"},
+    )
+
+
+# ── Current user dependency ───────────────────────────────────────
+
+async def get_current_user(
+    request: Request,
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    user, claims = await validate_token(token, db)
+    enforce_mfa(user, claims, request.url.path)
     return user
 
 
@@ -155,33 +255,26 @@ require_reseller   = require_role(Role.superadmin, Role.admin, Role.reseller)
 
 
 async def get_current_user_query(
+    request: Request,
     token: str = "",
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Like get_current_user but reads token from the ?token= query param.
-    Used for SSE and WebSocket endpoints where headers cannot be set."""
-    credentials_exc = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or expired token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    if not token:
-        raise credentials_exc
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        if payload.get("type") != "access":
-            raise credentials_exc
-        user_id: Optional[str] = payload.get("sub")
-        if user_id is None:
-            raise credentials_exc
-    except JWTError:
-        raise credentials_exc
-
-    result = await db.execute(select(User).where(User.id == int(user_id)))
-    user = result.scalar_one_or_none()
-    if user is None or not user.is_active or user.is_suspended:
-        raise credentials_exc
+    Used for SSE endpoints where headers cannot be set."""
+    user, claims = await validate_token(token, db)
+    enforce_mfa(user, claims, request.url.path)
     return user
+
+
+async def authenticate_websocket(token: str, path: str = "/ws") -> Optional[User]:
+    """Return the user for a WebSocket ?token=, or None when it must be refused."""
+    async with AsyncSessionLocal() as db:
+        try:
+            user, claims = await validate_token(token, db)
+            enforce_mfa(user, claims, path)
+            return user
+        except HTTPException:
+            return None
 
 
 def _decode_token(token: str) -> Optional[int]:
@@ -197,18 +290,6 @@ def _decode_token(token: str) -> Optional[int]:
         return int(sub) if sub else None
     except Exception:
         return None
-
-
-async def get_user_password(db: AsyncSession, user_id: int = 1) -> str:
-    """Retrieve the stored encrypted password for a user.
-
-    Returns an empty string if no user found or no password stored.
-    """
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if user and user.encrypted_password:
-        return user.encrypted_password
-    return ""
 
 
 # ── httpOnly cookie helpers ─────────────────────────────────────────────
@@ -279,39 +360,5 @@ async def get_current_user_from_cookie_or_header(
     else:
         token = get_token_from_cookie(request, ACCESS_COOKIE) or ""
 
-    credentials_exc = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or expired token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-    if not token:
-        raise credentials_exc
-
-    # Check Redis blacklist
-    r = await get_redis()
-    if r is not None:
-        try:
-            is_blocked = await r.get(f"token:blacklisted:{token}")
-            if is_blocked:
-                raise credentials_exc
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        if payload.get("type") != "access":
-            raise credentials_exc
-        user_id: Optional[str] = payload.get("sub")
-        if user_id is None:
-            raise credentials_exc
-    except JWTError:
-        raise credentials_exc
-
-    result = await db.execute(select(User).where(User.id == int(user_id)))
-    user = result.scalar_one_or_none()
-    if user is None or not user.is_active or user.is_suspended:
-        raise credentials_exc
+    user, _claims = await validate_token(token, db)
     return user

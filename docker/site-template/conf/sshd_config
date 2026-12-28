@@ -24,7 +24,7 @@ UsePAM no
 # www-data:           customer SFTP (chrooted, no shell)
 # webuser:            domain customer SSH — real bash shell, web content access
 # gnukontrolr-admin:  superadmin full-shell SSH (key injected via panel API)
-AllowUsers www-data webuser gnukontrolr-admin
+AllowUsers www-data webuser gnukontrolr-admin sftp_*
 DenyUsers root webpanel-sys
 
 # ── Network hardening (global — MUST be before any Match block) ──────────────
@@ -58,6 +58,13 @@ LogLevel VERBOSE
 Match User www-data
     ChrootDirectory /var/chroot
     ForceCommand internal-sftp -d /html -l INFO
+    Banner none
+
+# ── SFTP account created from the panel (POST /sftp/create) ──────────────────
+Match User sftp_*
+    AuthorizedKeysFile /home/%u/.ssh/authorized_keys
+    ForceCommand internal-sftp -d /var/www/html -l INFO
+    AllowTcpForwarding no
     Banner none
 
 # ── Domain customer SSH (real shell, web content only) ───────────────────────

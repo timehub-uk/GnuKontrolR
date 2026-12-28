@@ -1,6 +1,6 @@
 """Fail2ban jail, ban tracking, and geo-blocking models."""
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Float
+from sqlalchemy import Column, Integer, String, Boolean, DateTime
 from app.database import Base
 
 

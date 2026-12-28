@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select, delete, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import require_admin, get_current_user
+from app.auth import require_admin
 from app.database import get_db, AsyncSessionLocal
 from app.models.user import User
 from app.models.request_log import RequestLog

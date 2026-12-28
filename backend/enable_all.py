@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import sys
 from pathlib import Path
@@ -18,26 +17,26 @@ log = logging.getLogger("enable_all")
 async def main():
     log.info("Initializing database...")
     await init_db()
-    
+
     async with AsyncSessionLocal() as db:
         log.info("Ensuring secondary services are populated in DB...")
         await _ensure_secondary_table(db)
-        
+
+        # Passwords and keys are left out: the panel makes a random one for each service
+        # and shows it in the service settings.
         # Unique port assignments to avoid conflicts with host listeners (Apache/etc)
         configs = {
             "portainer": {
-                "port": 9443, 
-                "password": "SecurePortainerAdminPass123!"
+                "port": 9443
             },
             "minio": {
-                "port_api": 9000, 
-                "port_console": 9001, 
-                "root_user": "minioadmin", 
-                "root_password": "SecureMinioPassword123!"
+                "port_api": 9000,
+                "port_console": 9001,
+                "root_user": "minioadmin"
             },
             "n8n": {
-                "port": 5678, 
-                "encryption_key": "SecureN8NEncryptionKey123!", 
+                "port": 5678,
+
                 "timezone": "UTC"
             },
             "uptime_kuma": {
@@ -51,30 +50,30 @@ async def main():
             },
             "vaultwarden": {
                 "port": 8082,  # Avoid host Apache on 8081
-                "admin_token": "SecureVaultwardenToken123!"
+
             },
             "nginx_proxy_manager": {
-                "port_http": 8080, 
-                "port_https": 8443, 
+                "port_http": 8080,
+                "port_https": 8443,
                 "port_admin": 8181
             },
             "mediamtx": {
-                "rtsp_port": 8554, 
-                "rtmp_port": 1935, 
-                "hls_port": 8888, 
-                "webrtc_port": 8889, 
-                "webrtc_udp_port": 8189, 
+                "rtsp_port": 8554,
+                "rtmp_port": 1935,
+                "hls_port": 8888,
+                "webrtc_port": 8889,
+                "webrtc_udp_port": 8189,
                 "srt_port": 8890
             },
             "mediadump": {
                 "port": 5001
             }
         }
-        
+
         for key, cfg in configs.items():
             log.info("----------------------------------------")
             log.info(f"Processing service: {key}")
-            
+
             # Check current DB status
             existing = (await db.execute(select(SecondaryService).where(SecondaryService.key == key))).scalar_one_or_none()
             if existing and existing.enabled:
@@ -85,12 +84,12 @@ async def main():
                     await disable_secondary_service(key=key, db=db, _=None)
                 except Exception as e:
                     log.warning(f"Disable step during redeployment of {key} warned/failed: {e}")
-            
+
             try:
-                log.info(f"Enabling service {key} with config: {cfg}")
+                log.info(f"Enabling service {key}")
                 req = EnableSecondaryRequest(config=cfg)
-                res = await enable_secondary_service(key=key, body=req, db=db, _=None)
-                log.info(f"Successfully enabled {key}: {res}")
+                await enable_secondary_service(key=key, body=req, db=db, _=None)
+                log.info(f"Successfully enabled {key}")
             except Exception as e:
                 log.error(f"Failed to enable {key}: {e}", exc_info=True)
 

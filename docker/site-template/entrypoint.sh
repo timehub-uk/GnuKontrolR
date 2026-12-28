@@ -18,12 +18,16 @@ INI
 
 # ── Write .env for Laravel / Node ────────────────────────────────────────────
 if [ -n "$DB_HOST" ]; then
-    cat > /var/www/html/.env.webpanel <<ENV
+    # Kept outside the web root so that no web server can serve it. Older
+    # versions wrote it to /var/www/html, so remove that copy.
+    rm -f /var/www/html/.env.webpanel
+    mkdir -p /var/customer/private
+    ENV_FILE=/var/customer/private/.env.webpanel
+    ( umask 077; cat > "$ENV_FILE" ) <<ENV
 DB_HOST=${DB_HOST}
 DB_DATABASE=${DB_NAME}
 DB_USERNAME=${DB_USER}
 DB_PASSWORD=${DB_PASS}
-REDIS_URL=${REDIS_URL}
 MAIL_HOST=${SMTP_HOST:-postfix}
 APP_URL=https://${DOMAIN}
 ENV
@@ -61,7 +65,7 @@ fi
 
 # ── Private MariaDB initialization ───────────────────────────────────────────
 # On first boot, initialize the data directory and set the root password.
-# Uses the DB_PASS env var as the MySQL root password for this container.
+# The password is random and only stored in /var/db/mysql_root_pass (root only).
 MYSQL_DATA=/var/db/mysql
 if [ ! -d "${MYSQL_DATA}/mysql" ]; then
     echo "[webpanel] Initializing private MariaDB instance..."
@@ -76,7 +80,7 @@ if [ ! -d "${MYSQL_DATA}/mysql" ]; then
         --skip-networking --skip-grant-tables &
     MYSQL_INIT_PID=$!
     sleep 3
-    DB_ROOT_PASS="${DB_PASS:-$(head -c 32 /dev/urandom | base64 | tr -d '/+=')}"
+    DB_ROOT_PASS="$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')"
     mariadb --socket=/var/run/mysqld/mysqld.sock <<MSQL
 FLUSH PRIVILEGES;
 ALTER USER 'root'@'localhost' IDENTIFIED BY '${DB_ROOT_PASS}';

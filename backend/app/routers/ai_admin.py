@@ -3,10 +3,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from app.auth import require_admin, get_current_user
+from app.auth import require_admin
 from app.cache import get_redis
 from app.database import get_db
-from app.models.user import User, Role
+from app.models.user import User
 
 router = APIRouter(prefix="/api/ai/admin", tags=["ai-admin"])
 

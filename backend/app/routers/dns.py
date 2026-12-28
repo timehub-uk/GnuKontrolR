@@ -3,8 +3,8 @@ import os
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.background import spawn
 from app.auth import require_admin, get_current_user
 from app.database import get_db
 from app.notify import push as notify_push
@@ -90,7 +90,7 @@ async def add_record(zone: str, req: RecordRequest, user=Depends(require_admin),
         raise HTTPException(502, f"PowerDNS error: {e}")
 
     mins = (DNS_SYNC_INTERVAL_SECONDS + 59) // 60
-    asyncio.create_task(notify_push(
+    spawn(notify_push(
         db,
         type    = "dns_record_updated",
         title   = f"DNS edit applied — {zone}",
@@ -162,7 +162,8 @@ def _get_resolver():
 
 def _dns_query(domain: str, rtype: str) -> list[str]:
     """Blocking DNS query via dnspython → list of string answers."""
-    import dns.resolver, dns.exception
+    import dns.resolver
+    import dns.exception
     try:
         answers = _get_resolver().resolve(domain, rtype, raise_on_no_answer=False)
         results = []
@@ -179,7 +180,8 @@ def _dns_query(domain: str, rtype: str) -> list[str]:
 
 def _dns_ptr(ip: str) -> str:
     """Reverse PTR lookup for an IP — returns hostname or empty string."""
-    import dns.reversename, dns.exception
+    import dns.reversename
+    import dns.exception
     try:
         rev = dns.reversename.from_address(ip)
         answers = _get_resolver().resolve(rev, "PTR", raise_on_no_answer=False)
@@ -195,7 +197,6 @@ def _company_from_ptr(ptr: str) -> str:
     if not ptr:
         return ""
     # Strip common dynamic-IP prefixes like ip74-208-111-216.pbiaas.com → pbiaas.com
-    import re
     # Remove leading segments that look like encoded IPs or hostnames
     parts = ptr.split(".")
     # Take last 2 parts as the domain (e.g. pbiaas.com, godaddy.com)
@@ -230,7 +231,6 @@ def _company_from_ptr(ptr: str) -> str:
 
 def _dns_soa(domain: str) -> dict | None:
     """Query SOA via dnspython, return parsed dict or None."""
-    import dns.resolver, dns.exception
     try:
         answers = _get_resolver().resolve(domain, "SOA", raise_on_no_answer=False)
         for r in answers:

@@ -1,6 +1,6 @@
 """Setup wizard state model — tracks first-time setup completion."""
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Boolean
+from sqlalchemy import Column, Integer, DateTime, Boolean
 from app.database import Base
 
 

@@ -1,29 +1,26 @@
 """
 WebSocket terminal — spawns an interactive bash shell inside the container,
 proxies stdin/stdout, and sends a custom MOTD with user + domain status.
-Superadmin/admin only.
+Superadmin only.
 
-M12: WebSocket connections use a short-lived token (30s TTL) obtained from a
-REST endpoint, instead of passing the full JWT in the query string.  This
-prevents credential leakage via server logs, Referer headers, or browser
-history.
+WebSocket connections use a single-use token (30 s) from a REST endpoint instead
+of the session token, which would otherwise end up in server logs.
 """
 import asyncio
 import json
 import os
 import pty
-import secrets
 import struct
 import fcntl
 import termios
+from datetime import timedelta
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user
-from app.cache import get_redis
+from app.auth import blacklist_token, create_token, require_superadmin, validate_token
 from app.database import get_db
 from app.models.user import User, Role
 from app.models.domain import Domain, DomainStatus
@@ -51,7 +48,6 @@ async def _build_motd(user: User, db: AsyncSession) -> str:
     cyan   = "\x1b[36m"
     green  = "\x1b[32m"
     yellow = "\x1b[33m"
-    magenta= "\x1b[35m"
     white  = "\x1b[97m"
 
     role_color = {
@@ -77,66 +73,38 @@ async def _build_motd(user: User, db: AsyncSession) -> str:
 
 
 @router.get("/token")
-async def generate_ws_token(user: User = Depends(get_current_user)):
-    """M12: Exchange your authenticated session for a short-lived WebSocket token
-    (30-second TTL).  The frontend uses this token in ?ws_token= instead of
-    passing the real JWT in the query string."""
-    if user.role not in (Role.superadmin, Role.admin):
-        raise HTTPException(403, "Only admins and superadmins can access the terminal")
+async def generate_ws_token(user: User = Depends(require_superadmin)):
+    """Exchange the session for a single-use WebSocket token, valid for 30 seconds.
 
-    ws_token = secrets.token_urlsafe(32)
-    r = await get_redis()
-    if r is not None:
-        try:
-            await r.setex(f"ws_token:{ws_token}", _WS_TOKEN_TTL, user.id)
-        except Exception:
-            pass
+    The page sends it as ?ws_token=, so the real session token never appears in a URL.
+    """
+    ws_token = create_token({"sub": str(user.id), "type": "terminal"}, timedelta(seconds=_WS_TOKEN_TTL))
     return JSONResponse({"ws_token": ws_token, "expires_in": _WS_TOKEN_TTL})
 
 
+async def _terminal_user(ws_token: str, db: AsyncSession) -> User | None:
+    """The superadmin a WebSocket token belongs to. The token stops working afterwards."""
+    try:
+        user, _ = await validate_token(ws_token, db, token_type="terminal")
+    except HTTPException:
+        return None
+    if user.role != Role.superadmin:
+        return None
+    await blacklist_token(ws_token)
+    return user
+
+
 @router.websocket("/ws")
-async def terminal_ws(websocket: WebSocket, db: AsyncSession = Depends(get_db)):
+async def terminal_ws(websocket: WebSocket, ws_token: str = "", db: AsyncSession = Depends(get_db)):
     """
-    Authenticated WebSocket terminal.
-    - Accepts short-lived token via ?ws_token= query param (M12).
+    Authenticated WebSocket terminal, superadmin only: it is a shell in the panel container.
+    - Accepts a single-use token via ?ws_token=.
     - Spawns /bin/bash in a PTY; proxies data bidirectionally.
     - Sends MOTD on connect.
     """
-    ws_token = websocket.query_params.get("ws_token", "")
-
-    # Validate short-lived token from Redis
-    user_id = None
-    r = await get_redis()
-    if r is not None:
-        try:
-            user_id_str = await r.get(f"ws_token:{ws_token}")
-            if user_id_str:
-                user_id = int(user_id_str)
-                await r.delete(f"ws_token:{ws_token}")  # single-use
-        except Exception:
-            pass
-
-    if not user_id:
-        # M12: Fallback: accept a full JWT via ?token= for backward compat during
-        # rollout (remove this fallback in a future release).
-        token = websocket.query_params.get("token", "")
-        if token:
-            from app.auth import _decode_token
-            user_id = _decode_token(token)
-
-    if not user_id:
-        await websocket.close(code=4001)
-        return
-
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if not user or not user.is_active:
-        await websocket.close(code=4001)
-        return
-
-    # Only admins and superadmins get shell access
-    if user.role not in (Role.superadmin, Role.admin):
-        await websocket.close(code=4003)
+    user = await _terminal_user(ws_token, db)
+    if user is None:
+        await websocket.close(code=4001, reason="Unauthorized")
         return
 
     await websocket.accept()
@@ -156,7 +124,9 @@ async def terminal_ws(websocket: WebSocket, db: AsyncSession = Depends(get_db)):
         "/bin/bash", "--login", "+m",
         stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
         close_fds=True,
-        env={**os.environ, "TERM": "xterm-256color", "HOME": "/app", "USER": "panelapi"},
+        # The panel's own environment holds secrets, so the shell does not get it
+        env={"TERM": "xterm-256color", "HOME": "/app", "USER": "panelapi",
+             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "LANG": "C.UTF-8"},
     )
     os.close(slave_fd)
 

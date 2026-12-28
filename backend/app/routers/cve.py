@@ -6,7 +6,7 @@ Caches results in DB (app_cache) for 6 hours to avoid hammering the API.
 """
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,7 +33,8 @@ async def _get_cached(db: AsyncSession, key: str) -> dict | None:
     if not row:
         return None
     # Check TTL: use cached_at + 6h
-    if row.cached_at and (datetime.now(timezone.utc) - row.cached_at).total_seconds() < _CACHE_TTL_HOURS * 3600:
+    # SQLite returns naive UTC times
+    if row.cached_at and (datetime.now(timezone.utc) - row.cached_at.replace(tzinfo=timezone.utc)).total_seconds() < _CACHE_TTL_HOURS * 3600:
         try:
             return json.loads(row.archive_path)  # store JSON in archive_path field
         except Exception:
@@ -58,6 +59,7 @@ async def _set_cached(db: AsyncSession, key: str, data: dict) -> None:
             cached_at=datetime.now(timezone.utc),
         )
         db.add(row)
+    row.archive_path = payload   # JSON is kept in this field, see _get_cached
     await db.commit()
 
 

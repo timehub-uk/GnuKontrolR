@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import require_superadmin, get_current_user
+from app.cache import cache_get, cache_set
 from app.database import AsyncSessionLocal, get_db
 from app.dns_helper import (
     rotate_dkim_key, sync_all_domains, sync_all_ns,
@@ -63,6 +64,26 @@ async def dns_sync_loop(interval: int = DNS_SYNC_INTERVAL_SECONDS) -> None:
             )
         except Exception as exc:
             log.error("DNS sync loop error: %s", exc)
+        await _share_state()
+        await asyncio.sleep(interval)
+
+
+_STATE_KEY = "panel:dns_state"
+
+
+async def _share_state() -> None:
+    await cache_set(_STATE_KEY, {"sync": _last_sync, "ip_check": _last_ip_check}, ttl=3600)
+
+
+async def follow_state_loop(interval: int = 30) -> None:
+    """For workers that do not run the loops above: copy the results of the one that does."""
+    while True:
+        state = await cache_get(_STATE_KEY)
+        if state:
+            _last_sync.update(state["sync"])
+            _last_ip_check.update(state["ip_check"])
+            if _last_ip_check.get("external_ipv4"):
+                update_effective_ip(_last_ip_check["external_ipv4"], _last_ip_check.get("internal_ip") or "")
         await asyncio.sleep(interval)
 
 
@@ -227,8 +248,8 @@ async def ip_check_loop(interval: int = 60) -> None:
         except Exception as exc:
             log.error("IP check loop error: %s", exc)
 
-        finally:
-            await asyncio.sleep(interval)
+        await _share_state()
+        await asyncio.sleep(interval)
 
 
 @router.get("/ip-status", dependencies=[Depends(require_superadmin)])
@@ -340,7 +361,7 @@ async def test_dns_connectivity():
             r.raise_for_status()
             pdns_zones = [z["id"].rstrip(".") for z in r.json()]
             pdns_ok = True
-    except Exception as exc:
+    except Exception:
         log.exception("PowerDNS diagnostic error")
         pdns_error = "PowerDNS connection failed"
 
@@ -350,7 +371,7 @@ async def test_dns_connectivity():
         async with _ASL() as db:
             result = await db.execute(select(Domain))
             db_domains = [d.name for d in result.scalars().all()]
-    except Exception as exc:
+    except Exception:
         log.exception("Database diagnostic error")
         db_domains = ["DB ERROR: Database query failed"]
 

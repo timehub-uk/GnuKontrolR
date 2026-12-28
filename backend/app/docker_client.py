@@ -7,6 +7,8 @@ HTTP calls to the docker-api-proxy service (nginx → Docker Engine API).
 Security: The webpanel container no longer needs Docker socket access,
 eliminating the "docker.sock = root" attack vector.
 """
+import asyncio
+import base64
 import json
 import logging
 import os
@@ -143,9 +145,9 @@ async def unpause_container(container_name: str) -> None:
     await _request("POST", f"/containers/{container_name}/unpause")
 
 
-async def kill_container(container_name: str) -> None:
-    """Kill a container."""
-    await _request("POST", f"/containers/{container_name}/kill")
+async def kill_container(container_name: str, signal: str = "SIGKILL") -> None:
+    """Send a signal to a container."""
+    await _request("POST", f"/containers/{container_name}/kill", params={"signal": signal})
 
 
 async def remove_container(container_name: str, force: bool = True, volumes: bool = False) -> None:
@@ -167,7 +169,7 @@ async def container_logs(
         "stderr": "1" if stderr else "0",
     }
     resp = await _request("GET", f"/containers/{container_name}/logs", params=params)
-    return resp.text
+    return demux_stream(resp.content)
 
 
 async def container_stats(container_name: str) -> dict:
@@ -177,96 +179,120 @@ async def container_stats(container_name: str) -> dict:
 
 
 async def all_containers_stats() -> dict[str, dict]:
-    """Get stats for all containers. Returns dict keyed by container name."""
-    containers = await list_containers(all=False)  # only running
-    stats: dict = {}
-    for c in containers:
-        cid = c.get("Id", "")
-        name = c.get("Names", [""])[0].lstrip("/") if c.get("Names") else cid
+    """Stats for all running containers, keyed by container name.
+
+    Docker takes over a second to sample each container, so they are read in parallel.
+    """
+    limit = asyncio.Semaphore(16)
+
+    async def one(container: dict) -> tuple[str, dict] | None:
+        cid = container.get("Id", "")
+        name = (container.get("Names") or [cid])[0].lstrip("/")
         try:
-            s = await container_stats(cid)
-            stats[name] = {
-                "CPUPerc":  _calc_cpu_percent(s),
-                "MemUsage": _calc_mem_usage(s),
-                "MemPerc":  _calc_mem_percent(s),
-                "NetIO":    _calc_net_io(s),
-                "BlockIO":  _calc_block_io(s),
-            }
-        except Exception:
-            continue
-    return stats
+            async with limit:
+                s = await container_stats(cid)
+        except httpx.HTTPError as exc:
+            log.debug("stats for %s failed: %s", name, exc)
+            return None
+        return name, {
+            "CPUPerc":  _calc_cpu_percent(s),
+            "MemUsage": _calc_mem_usage(s),
+            "MemPerc":  _calc_mem_percent(s),
+            "NetIO":    _calc_net_io(s),
+            "BlockIO":  _calc_block_io(s),
+        }
+
+    results = await asyncio.gather(*(one(c) for c in await list_containers(all=False)))
+    return dict(r for r in results if r)
 
 
-async def exec_create(container_name: str, cmd: list[str], env: Optional[dict[str, str]] = None) -> str:
-    """Create an exec instance in a container. Returns exec ID."""
+def demux_stream(raw: bytes) -> str:
+    """Decode Docker's multiplexed output.
+
+    Without a TTY, Docker prefixes every chunk with an 8-byte header: stream type
+    (0-2), three zero bytes, then the chunk length. TTY output has no headers.
+    """
+    out, pos = bytearray(), 0
+    while pos < len(raw):
+        header = raw[pos:pos + 8]
+        if len(header) < 8 or header[0] > 2 or header[1:4] != b"\0\0\0":
+            if pos == 0:
+                return raw.decode("utf-8", errors="replace")
+            break
+        size = int.from_bytes(header[4:8], "big")
+        out += raw[pos + 8:pos + 8 + size]
+        pos += 8 + size
+    return out.decode("utf-8", errors="replace")
+
+
+def _with_stdin(cmd: list[str], stdin: str, env: Optional[dict[str, str]]) -> tuple[list[str], dict[str, str]]:
+    """Feed *stdin* to *cmd* through an environment variable.
+
+    The exec API only accepts stdin over a hijacked connection, which HTTP clients
+    cannot open. The environment keeps the content out of the process list. One
+    variable can hold about 96 KB of content.
+    """
+    encoded = base64.b64encode(stdin.encode()).decode()
+    wrapper = 'printf %s "$GK_STDIN" | base64 -d | { unset GK_STDIN; "$@"; }'
+    return ["sh", "-c", wrapper, "sh", *cmd], {**(env or {}), "GK_STDIN": encoded}
+
+
+def _exec_body(cmd: list[str], stdin: str, env: Optional[dict[str, str]]) -> dict:
+    if stdin:
+        cmd, env = _with_stdin(cmd, stdin, env)
     body: dict = {"Cmd": cmd, "AttachStdout": True, "AttachStderr": True}
     if env:
         body["Env"] = [f"{k}={v}" for k, v in env.items()]
-    resp = await _request("POST", f"/containers/{container_name}/exec", json=body)
-    return resp.json()["Id"]
+    return body
 
 
-async def exec_start(exec_id: str, json_body: Optional[dict] = None) -> str:
-    """Start an exec instance and capture output."""
-    body = json_body or {"Detach": False, "Tty": False}
-    resp = await _request("POST", f"/exec/{exec_id}/start", json=body)
-    return resp.text
-
-
-async def exec_run(container_name: str, cmd: list[str], stdin: str = "", env: Optional[dict[str, str]] = None) -> tuple[int, str]:
+async def exec_run(container_name: str, cmd: list[str], stdin: str = "",
+                   env: Optional[dict[str, str]] = None, timeout: int = 300) -> tuple[int, str]:
     """Run a command in a container and return (exit_code, output)."""
-    exec_id = await exec_create(container_name, cmd, env=env)
-    req_body: dict = {"Detach": False, "Tty": False}
-    if stdin:
-        req_body["Input"] = stdin
-    output = await exec_start(exec_id, json_body=req_body if stdin else None)
-    # Docker API exec inspect for exit code
-    try:
-        insp = await _request("GET", f"/exec/{exec_id}/json")
-        exit_code = insp.json().get("ExitCode", -1)
-    except Exception:
-        exit_code = -1
-    return exit_code, output
+    resp = await _request("POST", f"/containers/{container_name}/exec", json=_exec_body(cmd, stdin, env))
+    exec_id = resp.json()["Id"]
+    resp = await _request("POST", f"/exec/{exec_id}/start",
+                          json={"Detach": False, "Tty": False}, timeout=timeout)
+    inspect = await _request("GET", f"/exec/{exec_id}/json")
+    code = inspect.json().get("ExitCode")
+    return (-1 if code is None else code), demux_stream(resp.content)
 
 
-def exec_run_sync(container_name: str, cmd: list[str], stdin: str = "", timeout: int = 120) -> tuple[int, str]:
-    """Synchronous version of exec_run for use in sync code paths (services, threads)."""
-    import httpx as _httpx
-    url = _api_url(f"/containers/{container_name}/exec")
-    start_url = lambda eid: _api_url(f"/exec/{eid}/start")
-    insp_url = lambda eid: _api_url(f"/exec/{eid}/json")
-
-    with _httpx.Client(timeout=timeout, verify=False) as client:
-        # Create exec instance
-        exec_body: dict = {"Cmd": cmd, "AttachStdout": True, "AttachStderr": True}
-        if stdin:
-            exec_body["AttachStdin"] = True
-        resp = client.post(url, json=exec_body)
+def exec_run_sync(container_name: str, cmd: list[str], stdin: str = "", timeout: int = 120,
+                  env: Optional[dict[str, str]] = None) -> tuple[int, str]:
+    """Blocking version of exec_run. Call it from a worker thread, not from a coroutine."""
+    with httpx.Client(timeout=timeout) as client:
+        resp = client.post(_api_url(f"/containers/{container_name}/exec"), json=_exec_body(cmd, stdin, env))
         resp.raise_for_status()
         exec_id = resp.json()["Id"]
+        resp = client.post(_api_url(f"/exec/{exec_id}/start"), json={"Detach": False, "Tty": False})
+        resp.raise_for_status()
+        inspect = client.get(_api_url(f"/exec/{exec_id}/json"))
+        inspect.raise_for_status()
+        code = inspect.json().get("ExitCode")
+    return (-1 if code is None else code), demux_stream(resp.content)
 
-        # Start exec
-        start_body: dict = {"Detach": False, "Tty": False}
-        if stdin:
-            start_body["Input"] = stdin
-        resp2 = client.post(start_url(exec_id), json=start_body)
-        output = resp2.text
 
-        # Get exit code
-        try:
-            resp3 = client.get(insp_url(exec_id))
-            exit_code = resp3.json().get("ExitCode", -1)
-        except Exception:
-            exit_code = -1
-
-    return exit_code, output
+async def run_once(image: str, cmd: list[str], host_config: dict, timeout: int = 120) -> tuple[int, str]:
+    """Run a one-off container to the end, remove it, and return (exit_code, output)."""
+    name, _, tag = image.partition(":")
+    # Docker answers with a progress stream; the pull is done when the stream ends
+    await _request("POST", "/images/create", params={"fromImage": name, "tag": tag or "latest"}, timeout=timeout)
+    created = await _request("POST", "/containers/create",
+                             json={"Image": image, "Cmd": cmd, "HostConfig": host_config})
+    cid = created.json()["Id"]
+    try:
+        await start_container(cid)
+        waited = await _request("POST", f"/containers/{cid}/wait", timeout=timeout)
+        return waited.json()["StatusCode"], await container_logs(cid, tail=200)
+    finally:
+        await remove_container(cid, force=True)
 
 
 # ── Docker Compose helpers ──────────────────────────────────────────────
 
 async def compose_up(project_dir: str, service: Optional[str] = None) -> tuple[int, str]:
     """Run docker compose up -d for a service (or all services)."""
-    import asyncio
     cmd = ["docker", "compose", "up", "-d"]
     if service:
         cmd.append(service)
@@ -282,7 +308,6 @@ async def compose_up(project_dir: str, service: Optional[str] = None) -> tuple[i
 
 async def compose_down(project_dir: str, service: Optional[str] = None) -> tuple[int, str]:
     """Run docker compose down for a service (or all services)."""
-    import asyncio
     cmd = ["docker", "compose", "down"]
     if service:
         cmd.extend([service])
@@ -341,7 +366,8 @@ def _calc_mem_percent(stats: dict) -> str:
         if limit > 0:
             return f"{usage / limit * 100:.2f}%"
     except Exception:
-        return "—"
+        pass
+    return "—"
 
 
 def _calc_net_io(stats: dict) -> str:

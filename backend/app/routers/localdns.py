@@ -16,18 +16,18 @@ Endpoints:
 """
 
 import os
-import signal
 import logging
 from pathlib import Path
 from datetime import datetime, timezone
 
-import docker
-from fastapi import APIRouter, Depends, HTTPException
+import httpx
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.auth import get_current_user, require_admin
+from app.auth import require_admin
 from app.database import get_db
+from app.docker_client import kill_container
 from app.models.user import User
 from app.models.domain import Domain
 
@@ -77,20 +77,17 @@ async def _localdns_sync(db: AsyncSession) -> dict:
     log.info("localdns: wrote %d domain entries to %s", len(added), LOCALDNS_HOSTS_FILE)
 
     # Reload dnsmasq via SIGHUP
-    reloaded = _reload_dnsmasq()
+    reloaded = await _reload_dnsmasq()
 
     return {"domains": len(added), "reloaded": reloaded}
 
 
-def _reload_dnsmasq() -> bool:
+async def _reload_dnsmasq() -> bool:
     """Send SIGHUP to the localdns container so dnsmasq reloads its hosts file."""
     try:
-        client = docker.from_env()
-        container = client.containers.get(LOCALDNS_CONTAINER)
-        container.kill(signal.SIGHUP)
-        log.info("localdns: sent SIGHUP to %s", LOCALDNS_CONTAINER)
+        await kill_container(LOCALDNS_CONTAINER, signal="SIGHUP")
         return True
-    except Exception as exc:
+    except httpx.HTTPError as exc:
         log.warning("localdns: could not reload dnsmasq: %s", exc)
         return False
 
@@ -108,7 +105,7 @@ async def _localdns_sync_bg() -> dict:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @router.get("/hosts")
-async def get_hosts(_user: User = Depends(get_current_user)):
+async def get_hosts(_admin: User = Depends(require_admin)):
     """Return the current contents of panel.hosts."""
     if not LOCALDNS_HOSTS_FILE.exists():
         return {"content": "", "path": str(LOCALDNS_HOSTS_FILE)}
@@ -131,7 +128,7 @@ async def force_sync(
 @router.get("/setup")
 async def setup_instructions(
     db: AsyncSession = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _admin: User = Depends(require_admin),
 ):
     """
     Returns configuration snippets so the local machine (or this server)

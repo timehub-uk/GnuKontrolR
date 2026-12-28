@@ -1,6 +1,6 @@
 """Country metadata: ISO code, name, flag SVG blob, and IP CIDR ranges."""
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, LargeBinary
+from sqlalchemy import Column, Integer, String, DateTime, Text, LargeBinary
 from app.database import Base
 
 

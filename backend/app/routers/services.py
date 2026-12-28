@@ -6,15 +6,16 @@ Laravel, WordPress, Django, etc.
 
 All docker exec operations use the Docker HTTP API via docker-api-proxy.
 """
-import json
-import re
-from typing import Optional
+import asyncio
+
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.auth import get_current_user, require_admin
+from app.access import require_domain_access
 from app.docker_client import exec_run_sync
-from app.models.user import User, Role
+from app.models.domain import Domain
+from app.site_container import site_container_name
 
 router = APIRouter(prefix="/api/services", tags=["services"])
 
@@ -156,54 +157,26 @@ CATALOGUE: dict[str, dict] = {
 # Helpers
 # ────────────────────────────────────────────────────────────────────────────
 
-def _container_name(domain: str) -> str:
-    safe = re.sub(r'[^a-zA-Z0-9_.-]', '_', domain)
-    return "site_" + safe.replace(".", "_").replace("-", "_")
-
-
-def _run_in_container(domain: str, cmd: list[str], timeout: int = 120) -> tuple[int, str, str]:
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        raise ValueError("Invalid domain name")
-    for arg in cmd:
-        if not re.match(r"^[a-zA-Z0-9_./\-:={}\[\]\" %*]+$", arg):
-            raise ValueError(f"Dangerous argument in command: {arg}")
-    container = _container_name(domain)
+def _run_in_container(domain: str, cmd: list[str], timeout: int = 120) -> tuple[int, str]:
+    """Run a catalogue command. Blocking: call it from a worker thread."""
     try:
-        rc, output = exec_run_sync(container, cmd, timeout=timeout)
-        return rc, output, ""
-    except Exception as e:
-        return -1, "", str(e)
-
-
-def _get_container_env(domain: str, key: str) -> str:
-    """Read an environment variable from the running container."""
-    code, out, _ = _run_in_container(domain, ["printenv", key])
-    return out if code == 0 else ""
+        return exec_run_sync(site_container_name(domain), cmd, timeout=timeout)
+    except httpx.HTTPError as exc:
+        return -1, str(exc)
 
 
 def _supervisor_ctl(domain: str, action: str, program: str) -> tuple[int, str]:
-    code, out, err = _run_in_container(domain, ["supervisorctl", action, program])
-    return code, out or err
+    return _run_in_container(domain, ["supervisorctl", action, program])
 
 
 def _detect_installed(domain: str) -> dict[str, bool]:
     """Detect which services are running inside the container."""
-    installed: dict[str, bool] = {}
-    for key, info in CATALOGUE.items():
-        if info.get("always_installed"):
-            installed[key] = True
-            continue
-        if "supervisor_program" in info:
-            code, out, _ = _run_in_container(domain, [
-                "supervisorctl", "status", info["supervisor_program"]
-            ])
-            installed[key] = "RUNNING" in out
-        elif "env_key" in info:
-            val = _get_container_env(domain, info["env_key"])
-            installed[key] = val.lower() == "true"
-        else:
-            installed[key] = False
-    return installed
+    _, out = _run_in_container(domain, ["supervisorctl", "status"])
+    running = {line.split()[0] for line in out.splitlines() if " RUNNING " in f"{line} "}
+    return {
+        key: bool(info.get("always_installed")) or info.get("supervisor_program") in running
+        for key, info in CATALOGUE.items()
+    }
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -216,128 +189,103 @@ async def get_catalogue():
     return CATALOGUE
 
 
+def _catalogue_entry(service_id: str) -> dict:
+    info = CATALOGUE.get(service_id)
+    if info is None:
+        raise HTTPException(404, f"Unknown service: {service_id}")
+    return info
+
+
+def _set_container_env(domain: str, key: str, value: str) -> None:
+    """Set KEY=value in the container's /etc/environment, replacing an earlier value."""
+    _run_in_container(domain, [
+        "sh", "-c", 'sed -i "/^$1=/d" /etc/environment; echo "$1=$2" >> /etc/environment',
+        "sh", key, value,
+    ])
+
+
 @router.get("/{domain}")
-async def list_domain_services(domain: str, user: User = Depends(get_current_user)):
+async def list_domain_services(row: Domain = Depends(require_domain_access)):
     """List installed / running services for a domain container."""
-    try:
-        installed = _detect_installed(domain)
-    except Exception as exc:
-        raise HTTPException(504, f"Container not responding: {exc}")
     return {
-        "domain": domain,
-        "services": installed,
+        "domain": row.name,
+        "services": await asyncio.to_thread(_detect_installed, row.name),
         "catalogue": CATALOGUE,
     }
 
 
 class ServiceAction(BaseModel):
-    action: str   # enable | disable | install | uninstall
+    action: str   # enable | disable | install | uninstall | start | stop
+
+
+_ACTIONS = {
+    "enable": "enable", "start": "enable",
+    "disable": "disable", "stop": "disable",
+    "install": "install", "uninstall": "uninstall",
+}
+
+
+def _apply_action(domain: str, service_id: str, info: dict, action: str) -> dict:
+    """Carry out *action*. Blocking: runs in a worker thread."""
+    program = info.get("supervisor_program")
+
+    if action == "enable":
+        if "web_server_value" in info:
+            for other in info.get("incompatible", []):
+                other_program = CATALOGUE.get(other, {}).get("supervisor_program")
+                if other_program:
+                    _supervisor_ctl(domain, "stop", other_program)
+            _set_container_env(domain, "WEB_SERVER", info["web_server_value"])
+        elif "env_key" in info:
+            _set_container_env(domain, info["env_key"], info["env_value"])
+        else:
+            raise HTTPException(400, f"Service {service_id} cannot be enabled this way.")
+        if not program:
+            return {"ok": True}
+        code, out = _supervisor_ctl(domain, "start", program)
+        return {"ok": code == 0, "output": out}
+
+    if action == "disable":
+        if not program:
+            raise HTTPException(400, f"Service {service_id} cannot be disabled this way.")
+        code, out = _supervisor_ctl(domain, "stop", program)
+        return {"ok": code == 0, "output": out}
+
+    if action == "install":
+        if not info.get("install_cmd"):
+            return {"ok": True, "message": f"{info['name']} is pre-installed. Use 'enable' to activate."}
+        code, out = _run_in_container(domain, info["install_cmd"], timeout=300)
+        if code != 0:
+            raise HTTPException(500, f"Install failed: {out[-500:]}")
+        return {"ok": True, "output": out}
+
+    # uninstall: only stop the service, customer files stay
+    if program:
+        _supervisor_ctl(domain, "stop", program)
+    return {"ok": True, "message": f"{info['name']} stopped. Files preserved."}
 
 
 @router.post("/{domain}/{service_id}")
 async def service_action(
-    domain: str,
     service_id: str,
     body: ServiceAction,
-    user: User = Depends(get_current_user),
+    row: Domain = Depends(require_domain_access),
 ):
     """Enable, disable, install, or uninstall a service on a domain container."""
-    safe_service_id = None
-    for k in CATALOGUE.keys():
-        if k == service_id:
-            safe_service_id = k
-            break
-    if not safe_service_id:
-        raise HTTPException(404, f"Unknown service: {service_id}")
-
-    info = CATALOGUE[safe_service_id]
-
+    info = _catalogue_entry(service_id)
     if info.get("always_installed"):
         return {"ok": True, "message": f"{info['name']} is always available."}
-
-    action_map = {
-        "enable": "enable",
-        "disable": "disable",
-        "install": "install",
-        "uninstall": "uninstall",
-        "start": "enable",
-        "stop": "disable",
-    }
-    action = action_map.get(body.action.lower())
+    action = _ACTIONS.get(body.action.lower())
     if not action:
         raise HTTPException(400, f"Unknown action: {body.action}")
-
-    if action in ("enable", "start"):
-        # ── Web server: switch active server ──────────────────────────────
-        if "web_server_value" in info:
-            # Stop incompatible web servers first
-            for inc in info.get("incompatible", []):
-                inc_info = CATALOGUE.get(inc, {})
-                if "supervisor_program" in inc_info:
-                    _supervisor_ctl(domain, "stop", inc_info["supervisor_program"])
-            # Update env in container (write to /etc/environment)
-            ws_val = info["web_server_value"]
-            _run_in_container(domain, [
-                "bash", "-c",
-                "echo 'WEB_SERVER=" + ws_val + "' >> /etc/environment"
-            ])
-            code, msg = _supervisor_ctl(domain, "start", info["supervisor_program"])
-        elif "env_key" in info:
-            env_key = info["env_key"]
-            env_val = info["env_value"]
-            _run_in_container(domain, [
-                "bash", "-c",
-                "echo '" + env_key + "=" + env_val + "' >> /etc/environment"
-            ])
-            code, msg = _supervisor_ctl(domain, "start", info["supervisor_program"])
-        else:
-            raise HTTPException(400, f"Service {service_id} cannot be enabled this way.")
-        return {"ok": code == 0}
-
-    elif action in ("disable", "stop"):
-        if "supervisor_program" in info:
-            code, msg = _supervisor_ctl(domain, "stop", info["supervisor_program"])
-        else:
-            raise HTTPException(400, f"Service {service_id} cannot be disabled this way.")
-        return {"ok": code == 0}
-
-    elif action == "install":
-        install_cmd = info.get("install_cmd")
-        if not install_cmd:
-            return {"ok": True, "message": f"{info['name']} is pre-installed. Use 'enable' to activate."}
-        code, out, err = _run_in_container(domain, install_cmd, timeout=300)
-        if code != 0:
-            raise HTTPException(500, f"Install failed: {err}")
-        return {"ok": True, "output": out}
-
-    elif action == "uninstall":
-        # For safety, only stop the service — don't delete customer files
-        if "supervisor_program" in info:
-            _supervisor_ctl(domain, "stop", info["supervisor_program"])
-        return {"ok": True, "message": f"{info['name']} stopped. Files preserved."}
-
-    else:
-        raise HTTPException(400, f"Unknown action: {action}")
+    return await asyncio.to_thread(_apply_action, row.name, service_id, info, action)
 
 
 @router.get("/{domain}/{service_id}/status")
-async def service_status(domain: str, service_id: str, _=Depends(get_current_user)):
+async def service_status(service_id: str, row: Domain = Depends(require_domain_access)):
     """Check status of a specific service in a domain container."""
-    safe_service_id = None
-    for k in CATALOGUE.keys():
-        if k == service_id:
-            safe_service_id = k
-            break
-    if not safe_service_id:
-        raise HTTPException(404, f"Unknown service: {service_id}")
-
-    info = CATALOGUE[safe_service_id]
-
+    info = _catalogue_entry(service_id)
     if "supervisor_program" in info:
-        code, out, _ = _run_in_container(domain, [
-            "supervisorctl", "status", info["supervisor_program"]
-        ])
-        running = "RUNNING" in out
-        return {"service": service_id, "running": running, "detail": out}
-
+        _, out = await asyncio.to_thread(_supervisor_ctl, row.name, "status", info["supervisor_program"])
+        return {"service": service_id, "running": "RUNNING" in out, "detail": out}
     return {"service": service_id, "running": info.get("always_installed", False)}

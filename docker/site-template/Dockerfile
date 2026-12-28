@@ -18,7 +18,6 @@
 #   DB_NAME         — customer database name
 #   DB_USER         — customer DB user
 #   DB_PASS         — customer DB password
-#   REDIS_URL       — redis://... shared cache
 #   SMTP_HOST       — outbound mail relay
 #   WEB_SERVER      — nginx|apache|lighthttpd  (default: nginx)
 #   NODE_APP        — path to Node.js entry point (optional)
@@ -69,7 +68,7 @@ COPY conf/supervisord.conf /etc/supervisor/conf.d/webpanel.conf
 COPY conf/opcache.ini     /usr/local/etc/php/conf.d/opcache.ini
 COPY conf/sshd_config     /etc/ssh/sshd_config
 # Override zz-docker.conf so PHP-FPM uses unix socket (not port 9000, which is reserved for container API)
-RUN echo '[www]\nlisten = /var/run/php/php-fpm.sock' > /usr/local/etc/php-fpm.d/zz-docker.conf
+RUN printf '[www]\nlisten = /var/run/php/php-fpm.sock\n' > /usr/local/etc/php-fpm.d/zz-docker.conf
 
 # ── GnuKontrolR system user ──────────────────────────────────────────────────
 # gnukontrolr-admin: internal system account that manages secure configs and
@@ -104,8 +103,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends sudo \
     # webuser can run PHP tools, composer, wp-cli, npm as themselves — no password needed
     && echo 'webuser ALL=(webuser) NOPASSWD: ALL' \
        > /etc/sudoers.d/webuser-self \
-    && echo 'webuser ALL=(ALL) NOPASSWD: /usr/local/bin/wp, /usr/local/bin/composer, /usr/bin/npm, /usr/bin/node, /usr/bin/php' \
-       >> /etc/sudoers.d/webuser-self \
     && chmod 440 /etc/sudoers.d/webuser-self
 
 # Install Flask for container API + ClamAV for malware scanning
@@ -141,7 +138,7 @@ RUN mkdir -p /var/run/mysqld \
 # Disable native AIO — io_uring is blocked by Docker's default seccomp profile,
 # causing MariaDB to log 'EPERM' errors and fall back slowly. Explicitly disable
 # it so MariaDB uses pread/pwrite from the start.
-RUN echo -e '[mysqld]\ninnodb_use_native_aio=0' \
+RUN printf '[mysqld]\ninnodb_use_native_aio=0\n' \
     > /etc/mysql/mariadb.conf.d/99-container.cnf
 
 RUN mkdir -p \

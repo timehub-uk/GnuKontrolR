@@ -12,28 +12,36 @@ Entries are stored in the database (RequestLog model) and include:
   - IP address (hashed for privacy)
 """
 import asyncio
-import hashlib
 import json
-import time
+import logging
+import os
 from datetime import datetime, timezone
-from typing import Optional, AsyncGenerator
+from typing import AsyncGenerator
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select, delete
+from sqlalchemy import delete, func, insert, select
 
 from app.auth import get_current_user, get_current_user_query, require_admin
-from app.database import get_db
+from app.cache import get_redis
+from app.database import AsyncSessionLocal, get_db
 from app.models.request_log import RequestLog
 from app.models.user import User
 
+log = logging.getLogger("webpanel")
+
 router = APIRouter(prefix="/api/log", tags=["activity-log"])
 
-LOG_RETENTION = 1000   # keep last N entries per user
+LOG_RETENTION = 1000      # keep last N entries per user
+_FLUSH_SECONDS = 2        # how long an entry may wait before it is stored
+_PRUNE_SECONDS = 600
+_MAX_PENDING = 10_000     # drop new entries beyond this when the database is stuck
+_EVENTS_CHANNEL = "panel:activity"
+
+_pending: list[dict] = []
 
 
-async def record_request(
-    db,
+def record_request(
     user_id: int,
     event_id: str,
     method: str,
@@ -41,42 +49,63 @@ async def record_request(
     status: int,
     duration_ms: float,
     ip_hash: str,
-):
-    """Append one entry and prune to LOG_RETENTION rows for this user."""
-    entry = RequestLog(
-        user_id     = user_id,
-        event_id    = event_id,
-        method      = method,
-        path        = path,
-        status      = status,
-        duration_ms = round(duration_ms, 1),
-        ip_hash     = ip_hash,
-        created_at  = datetime.now(timezone.utc),
-    )
-    db.add(entry)
-    await db.commit()
-    # Push to any connected SSE clients for this user
-    _sse_broadcast(user_id, {
-        "event_id": event_id, "method": method, "path": path,
-        "status": status, "duration_ms": round(duration_ms, 1),
-        "timestamp": entry.created_at.isoformat(),
-    })
+) -> None:
+    """Queue one entry. ``activity_writer`` stores the queue in batches."""
+    if len(_pending) < _MAX_PENDING:
+        _pending.append({
+            "user_id": user_id, "event_id": event_id, "method": method, "path": path,
+            "status": status, "duration_ms": round(duration_ms, 1), "ip_hash": ip_hash,
+            "created_at": datetime.now(timezone.utc),
+        })
 
-    # Prune: keep only the most recent LOG_RETENTION entries for this user
-    subq = (
-        select(RequestLog.id)
-        .where(RequestLog.user_id == user_id)
-        .order_by(RequestLog.created_at.desc())
-        .limit(LOG_RETENTION)
-        .subquery()
-    )
-    await db.execute(
-        delete(RequestLog).where(
-            RequestLog.user_id == user_id,
-            RequestLog.id.not_in(select(subq.c.id)),
-        )
-    )
-    await db.commit()
+
+async def flush_activity() -> None:
+    """Store all queued entries in one transaction and send them to live listeners."""
+    if not _pending:
+        return
+    batch = _pending[:]
+    del _pending[:len(batch)]
+    async with AsyncSessionLocal() as db:
+        await db.execute(insert(RequestLog), batch)
+        await db.commit()
+    await _publish(batch)
+
+
+async def _prune() -> None:
+    """Keep only the most recent LOG_RETENTION entries per user."""
+    async with AsyncSessionLocal() as db:
+        busy = (await db.execute(
+            select(RequestLog.user_id).group_by(RequestLog.user_id)
+            .having(func.count(RequestLog.id) > LOG_RETENTION)
+        )).scalars().all()
+        for user_id in busy:
+            oldest_kept = (
+                select(RequestLog.id).where(RequestLog.user_id == user_id)
+                .order_by(RequestLog.id.desc()).offset(LOG_RETENTION - 1).limit(1)
+                .scalar_subquery()
+            )
+            await db.execute(delete(RequestLog).where(
+                RequestLog.user_id == user_id, RequestLog.id < oldest_kept,
+            ))
+            await db.commit()
+
+
+async def activity_writer() -> None:
+    """Background loop, one per worker: store queued entries, prune old ones."""
+    since_prune = 0.0
+    try:
+        while True:
+            await asyncio.sleep(_FLUSH_SECONDS)
+            since_prune += _FLUSH_SECONDS
+            try:
+                await flush_activity()
+                if since_prune >= _PRUNE_SECONDS:
+                    since_prune = 0.0
+                    await _prune()
+            except Exception:
+                log.exception("Could not store the activity log")
+    finally:
+        await flush_activity()
 
 
 @router.get("/me")
@@ -90,8 +119,8 @@ async def get_my_log(
     result = await db.execute(
         select(RequestLog)
         .where(RequestLog.user_id == user.id)
-        .order_by(RequestLog.created_at.desc())
-        .limit(min(limit, 500))
+        .order_by(RequestLog.id.desc())
+        .limit(max(1, min(limit, 500)))
         .offset(offset)
     )
     entries = result.scalars().all()
@@ -114,8 +143,8 @@ async def get_user_log(
     result = await db.execute(
         select(RequestLog)
         .where(RequestLog.user_id == user_id)
-        .order_by(RequestLog.created_at.desc())
-        .limit(min(limit, 500))
+        .order_by(RequestLog.id.desc())
+        .limit(max(1, min(limit, 500)))
         .offset(offset)
     )
     entries = result.scalars().all()
@@ -146,18 +175,51 @@ def _serialize(entry: RequestLog) -> dict:
     }
 
 
-# ── In-memory SSE broadcast bus ───────────────────────────────────────────────
-# Each connected SSE client is represented by an asyncio.Queue.
+# ── Live feed ─────────────────────────────────────────────────────────────────
+# Each connected SSE client has a queue in the worker that serves it. Events travel
+# between workers through Redis, or stay in this worker when Redis is not available.
 _SSE_CLIENTS: dict[int, list[asyncio.Queue]] = {}   # user_id → list of queues
+_WORKER = os.urandom(8).hex()
 
 
-def _sse_broadcast(user_id: int, event: dict) -> None:
-    """Push *event* to all SSE clients subscribed for *user_id*."""
+def _deliver(user_id: int, event: dict) -> None:
     for q in _SSE_CLIENTS.get(user_id, []):
         try:
             q.put_nowait(event)
         except asyncio.QueueFull:
             pass
+
+
+async def _publish(batch: list[dict]) -> None:
+    events = []
+    for entry in batch:
+        event = {k: entry[k] for k in ("event_id", "method", "path", "status", "duration_ms")}
+        event["timestamp"] = entry["created_at"].isoformat()
+        events.append((entry["user_id"], event))
+        _deliver(entry["user_id"], event)
+    redis = await get_redis()
+    if redis is not None:
+        await redis.publish(_EVENTS_CHANNEL, json.dumps({"from": _WORKER, "events": events}))
+
+
+async def activity_listener() -> None:
+    """Background loop, one per worker: deliver events that other workers published."""
+    while True:
+        redis = await get_redis()
+        if redis is not None:
+            try:
+                async with redis.pubsub() as pubsub:
+                    await pubsub.subscribe(_EVENTS_CHANNEL)
+                    async for message in pubsub.listen():
+                        if message["type"] != "message":
+                            continue
+                        data = json.loads(message["data"])
+                        if data["from"] != _WORKER:
+                            for user_id, event in data["events"]:
+                                _deliver(user_id, event)
+            except Exception as exc:
+                log.warning("Live activity feed lost Redis: %s", exc)
+        await asyncio.sleep(15)
 
 
 async def _sse_generator(user_id: int, queue: asyncio.Queue) -> AsyncGenerator[str, None]:
@@ -176,6 +238,8 @@ async def _sse_generator(user_id: int, queue: asyncio.Queue) -> AsyncGenerator[s
         queues = _SSE_CLIENTS.get(user_id, [])
         if queue in queues:
             queues.remove(queue)
+        if not queues:
+            _SSE_CLIENTS.pop(user_id, None)
 
 
 @router.get("/stream")

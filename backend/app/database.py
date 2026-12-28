@@ -35,8 +35,8 @@ log = logging.getLogger(__name__)
 if log_msg:
     log.info(log_msg) if _SQLCIPHER_AVAILABLE else log.warning(log_msg)
 
-DB_PATH = Path(__file__).parent.parent / "data" / "webpanel.db"
-DB_PATH.parent.mkdir(exist_ok=True)
+DB_PATH = Path(os.environ.get("PANEL_DB_PATH") or Path(__file__).parent.parent / "data" / "webpanel.db")
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
 
@@ -179,3 +179,5 @@ async def init_db():
         await conn.execute(text("PRAGMA busy_timeout=5000"))
         await conn.run_sync(Base.metadata.create_all)
         await _run_column_migrations(conn)
+        # create_all does not add indexes to a table that already exists
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_domains_owner_id ON domains (owner_id)"))

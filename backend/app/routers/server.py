@@ -1,18 +1,23 @@
 """Server stats and service control endpoints — with Redis caching + thread pool."""
 import asyncio
 import json
+import logging
 import os
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, FileResponse
 import httpx
 import psutil
 
-from app.auth import require_admin, require_superadmin, get_current_user
-from app.cache import cache_get, cache_set, cached
+from app.access import is_admin
+from app.auth import authenticate_websocket, get_current_user, require_admin, require_superadmin
+from app.cache import cache_delete, cache_get, cache_set
+from app.models.user import User
+
+log = logging.getLogger("webpanel")
 
 router = APIRouter(prefix="/api/server", tags=["server"])
 
@@ -45,7 +50,7 @@ _OUI: dict[str, str] = {
     "001090": "Broadcom", "000AF7": "Broadcom",
     "A4C361": "Intel",   "8C8D28": "Intel",   "048D38": "Intel",
     "F8E43B": "Intel",   "3C970E": "Intel",   "A45E60": "Intel",
-    "002128": "Intel",   "001BFC": "Intel",   "001CC0": "Intel",
+    "002128": "Intel",   "001CC0": "Intel",
     "88D7F6": "Intel",   "6C2E85": "Intel",
     "000E35": "Cisco",   "000BFD": "Cisco",   "0012DA": "Cisco",
     "001B0D": "Cisco",   "001C58": "Cisco",   "001D45": "Cisco",
@@ -56,7 +61,7 @@ _OUI: dict[str, str] = {
     "0026B9": "Dell",    "14FEB5": "Dell",    "D4AE52": "Dell",
     "F48E38": "Dell",    "18A994": "Dell",    "B083FE": "Dell",
     "3417EB": "Dell",    "A4BADB": "Dell",
-    "0050BA": "HP",      "3C4A92": "HP",      "9CB6D0": "HP",
+    "3C4A92": "HP",      "9CB6D0": "HP",
     "001A4B": "HP",      "001B78": "HP",      "2C44FD": "HP",
     "D8D385": "HP",      "9CBF0D": "Hewlett Packard",
     "BC5FF4": "Supermicro", "AC1F6B": "Supermicro", "0025B5": "Cisco UCS",
@@ -79,7 +84,6 @@ def _oui_lookup(mac: str) -> str:
 
 def _get_gateways() -> dict[str, str]:
     """Parse /proc/net/route to get per-interface default gateways."""
-    import struct
     gateways: dict[str, str] = {}
     try:
         with open("/proc/net/route") as f:
@@ -233,16 +237,21 @@ def _collect_stats() -> dict:
     }
 
 
+_PUBLIC_STATS = ("cpu_percent", "mem_percent", "disk_percent")
+
+
 @router.get("/stats")
-async def server_stats(_=Depends(get_current_user)):
+async def server_stats(user: User = Depends(get_current_user)):
+    """Server load. Network details and addresses are for admins only."""
     # Cache for 3 seconds to absorb rapid dashboard polls
-    cached_val = await cache_get("server:stats")
-    if cached_val:
-        return cached_val
-    loop = asyncio.get_running_loop()
-    stats = await loop.run_in_executor(_pool, _collect_stats)
-    await cache_set("server:stats", stats, ttl=3)
-    return stats
+    stats = await cache_get("server:stats")
+    if not stats:
+        loop = asyncio.get_running_loop()
+        stats = await loop.run_in_executor(_pool, _collect_stats)
+        await cache_set("server:stats", stats, ttl=3)
+    if is_admin(user):
+        return stats
+    return {key: stats[key] for key in _PUBLIC_STATS}
 
 
 @router.get("/services")
@@ -263,20 +272,20 @@ async def service_status(_=Depends(require_admin)):
 @router.post("/services/{service}/{action}")
 async def control_service(service: str, action: str, _=Depends(require_admin)):
     if service not in CONTAINER_SERVICES:
-        return JSONResponse({"error": "Unknown service"}, status_code=400)
+        raise HTTPException(400, "Unknown service")
     if action not in ("start", "stop", "restart"):
-        return JSONResponse({"error": "Invalid action"}, status_code=400)
+        raise HTTPException(400, "Invalid action")
     container = CONTAINER_SERVICES[service]
     try:
-        with httpx.Client(timeout=30, verify=False) as client:
-            resp = client.post(f"{_DOCKER_API}/containers/{container}/{action}")
-            if resp.status_code not in (200, 204):
-                return JSONResponse({"error": resp.text[:300]}, status_code=500)
-    except Exception:
-        log.exception("service control failed")
-        return JSONResponse({"error": "Internal error"}, status_code=500)
-    return {"ok": True, "service": service, "action": action}
-    from app.cache import cache_delete
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(f"{_DOCKER_API}/containers/{container}/{action}")
+    except httpx.HTTPError:
+        log.exception("Could not %s %s", action, container)
+        raise HTTPException(502, "Docker is not reachable")
+    # 304: the container is already in the requested state
+    if resp.status_code not in (200, 204, 304):
+        log.error("Could not %s %s: %s", action, container, resp.text[:300])
+        raise HTTPException(502, f"Docker refused to {action} {service}")
     await cache_delete("server:services")
     return {"ok": True, "service": service, "action": action}
 
@@ -400,37 +409,30 @@ async def status_json(_=Depends(require_admin)):
 
 @router.websocket("/ws/stats")
 async def ws_stats(websocket: WebSocket, token: str = ""):
-    """Live stats stream — requires a valid JWT as ?token= query param."""
-    from typing import Optional as _Opt
-    from fastapi import Query as _Query
-    import jwt as _jwt
-    from jwt.exceptions import PyJWTError as _JWTError
-    from app.auth import SECRET_KEY as _SK, ALGORITHM as _ALG
-    # Validate token before accepting connection
-    if not token:
-        await websocket.close(code=4001, reason="Authentication required")
+    """Live stats stream. Requires an access token as ?token=."""
+    user = await authenticate_websocket(token, websocket.url.path)
+    if user is None:
+        await websocket.close(code=4001, reason="Unauthorized")
         return
-    try:
-        payload = _jwt.decode(token, _SK, algorithms=[_ALG])
-        if payload.get("type") != "access":
-            raise ValueError("not an access token")
-    except Exception:
-        await websocket.close(code=4001, reason="Invalid token")
-        return
+    full = is_admin(user)
 
     await websocket.accept()
     loop = asyncio.get_running_loop()
     try:
         while True:
             stats = await loop.run_in_executor(_pool, _collect_stats)
-            await websocket.send_json({
-                "cpu":        stats["cpu_percent"],
-                "mem":        stats["mem_percent"],
-                "mem_used_mb": stats["mem_used_mb"],
-                "disk":       stats["disk_percent"],
-                "net_sent":   stats["net_sent_mb"],
-                "net_recv":   stats["net_recv_mb"],
-            })
+            message = {
+                "cpu":  stats["cpu_percent"],
+                "mem":  stats["mem_percent"],
+                "disk": stats["disk_percent"],
+            }
+            if full:
+                message.update(
+                    mem_used_mb=stats["mem_used_mb"],
+                    net_sent=stats["net_sent_mb"],
+                    net_recv=stats["net_recv_mb"],
+                )
+            await websocket.send_json(message)
             await asyncio.sleep(2)
     except WebSocketDisconnect:
         pass

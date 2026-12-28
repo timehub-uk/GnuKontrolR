@@ -121,7 +121,6 @@ async def _get_role():
 async def cmd_user_list(args):
     db = await _get_db()
     User = await _get_user_model()
-    Role = await _get_role()
     async with db() as session:
         from sqlalchemy import select
         result = await session.execute(select(User).order_by(User.id))
@@ -203,7 +202,6 @@ async def cmd_user_delete(args):
 async def cmd_domain_list(args):
     db = await _get_db()
     Domain = await _get_domain_model()
-    User = await _get_user_model()
     from sqlalchemy import select
     async with db() as session:
         query = select(Domain)
@@ -450,7 +448,7 @@ def cmd_db_postgres(args):
     pw = os.environ.get("POSTGRES_PASSWORD", "")
     env = os.environ.copy()
     env["PGPASSWORD"] = pw
-    cmd = ["psql", f"postgresql://webpanel@postgres:5432/webpanel"]
+    cmd = ["psql", "postgresql://webpanel@postgres:5432/webpanel"]
     os.execvpe("psql", cmd, env)
 
 # ── main dispatcher ──────────────────────────────────────────────────────────

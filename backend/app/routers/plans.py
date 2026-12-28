@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from app.database import get_db
 from app.models.hosting_plan import HostingPlan
-from app.models.user import User, Role
+from app.models.user import User
 from app.auth import require_admin
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])

@@ -20,12 +20,15 @@ from typing import Optional
 import hashlib
 import pyotp
 import qrcode
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, hash_password, verify_password
+from app.auth import (
+    create_access_token, create_refresh_token, get_current_user, hash_password_async,
+    set_tokens_in_cookies,
+)
 from app.database import get_db
 from app.models.mfa_device import MFADevice
 from app.models.user import User
@@ -36,7 +39,7 @@ router = APIRouter(prefix="/api/mfa", tags=["mfa"])
 
 # ── QR code generation with embedded logo ────────────────────────────────────
 
-def _make_qr_with_logo(data: str) -> "Image.Image":
+def _make_qr_with_logo(data: str):
     """Generate a QR code image with the GnuKontrolR logo centred on it."""
     from PIL import Image, ImageDraw
 
@@ -122,6 +125,7 @@ class VerifyRequest(BaseModel):
 class VerifyResponse(BaseModel):
     ok: bool
     recovery_codes: list[str] = []
+    access_token: str = ""
 
 
 class DeviceResponse(BaseModel):
@@ -175,6 +179,7 @@ async def enroll_mfa(
 @router.post("/verify")
 async def verify_mfa(
     body: VerifyRequest,
+    response: Response,
     current: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -198,13 +203,16 @@ async def verify_mfa(
     for _ in range(8):
         code = secrets.token_hex(8)
         raw_codes.append(code)
-        hashed_codes.append(hash_password(code))
+        hashed_codes.append(await hash_password_async(code))
 
     current.recovery_codes_hash = json.dumps(hashed_codes)
     current.mfa_enabled = True
     await db.commit()
 
-    return VerifyResponse(ok=True, recovery_codes=raw_codes)
+    # The caller has just proved possession of the device: continue as a verified session
+    access_token = create_access_token(current.id, current.role, mfa_verified=True)
+    set_tokens_in_cookies(response, access_token, create_refresh_token(current.id, mfa_verified=True))
+    return VerifyResponse(ok=True, recovery_codes=raw_codes, access_token=access_token)
 
 
 @router.get("/devices")

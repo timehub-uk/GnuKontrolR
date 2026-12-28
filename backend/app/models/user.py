@@ -1,6 +1,6 @@
 """User model."""
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Enum as SAEnum, ForeignKey, Text
+from sqlalchemy import Column, Float, Integer, String, Boolean, DateTime, Enum as SAEnum, ForeignKey, Text
 from sqlalchemy.orm import relationship
 import enum
 from app.database import Base, EncryptedString
@@ -69,7 +69,8 @@ class User(Base):
     mfa_enabled     = Column(Boolean, default=False)                     # Whether MFA is active
     failed_logins   = Column(Integer, default=0)                         # Consecutive failed logins
     locked_until    = Column(DateTime, nullable=True)                    # Account lockout expiry
-    recovery_codes_hash = Column(String(512), nullable=True)             # Hashed recovery codes
+    recovery_codes_hash = Column(Text, nullable=True)                    # JSON list of bcrypt hashes
+    sessions_valid_after = Column(Float, nullable=True)                  # Epoch; older tokens are refused
 
     domains   = relationship("Domain", back_populates="owner", cascade="all, delete-orphan")
     plan      = relationship("HostingPlan", foreign_keys=[plan_id])

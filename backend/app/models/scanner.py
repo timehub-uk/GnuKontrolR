@@ -1,6 +1,6 @@
 """Models for antivirus scan results, malware detections, and sanitization log."""
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, ForeignKey, Float
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, ForeignKey
 from app.database import Base
 
 

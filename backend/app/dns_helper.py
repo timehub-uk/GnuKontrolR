@@ -602,7 +602,6 @@ async def rotate_dkim_key(domain: "Domain") -> str:
     Returns the new public key base64.
     """
     ip        = SERVER_IP
-    mail_host = f"mail.{PANEL_DOMAIN}" if PANEL_DOMAIN else ""
     pub_b64   = generate_dkim_keypair(domain.name, force=True)
 
     # Push the updated DKIM TXT record immediately

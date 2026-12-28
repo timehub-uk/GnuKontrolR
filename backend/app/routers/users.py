@@ -1,14 +1,20 @@
 """User management endpoints (admin+)."""
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 
+from app.background import spawn
 from app.database import get_db
 from app.models.user import User, Role
 from app.models.hosting_plan import HostingPlan
-from app.auth import require_admin, hash_password, get_current_user
+from app.auth import (
+    get_current_user, hash_password_async, require_admin, revoke_user_sessions,
+    validate_password_strength,
+)
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -23,6 +29,12 @@ class UserUpdate(BaseModel):
     bw_quota_mb: Optional[int] = None
     max_domains: Optional[int] = None
     password: Optional[str] = None
+
+
+def _assert_can_manage(current: User, target: User) -> None:
+    """Only a superadmin may change or delete a superadmin account."""
+    if target.role == Role.superadmin and current.role != Role.superadmin:
+        raise HTTPException(403, "Only a superadmin can manage a superadmin account")
 
 
 class ProfileUpdate(BaseModel):
@@ -63,9 +75,16 @@ async def my_profile(current: User = Depends(get_current_user)):
 
 
 @router.get("/")
-async def list_users(db: AsyncSession = Depends(get_db), _=Depends(require_admin)):
-    result = await db.execute(select(User).order_by(User.id))
-    users = result.scalars().all()
+async def list_users(
+    limit: Optional[int] = Query(None, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_admin),
+):
+    query = select(User).order_by(User.id)
+    if limit is not None or offset:
+        query = query.limit(limit if limit is not None else -1).offset(offset)
+    users = (await db.execute(query)).scalars().all()
     # Bulk-load plans for all users
     plan_ids = {u.plan_id for u in users if u.plan_id is not None}
     plans = {}
@@ -144,25 +163,34 @@ async def update_user(user_id: int, body: UserUpdate, db: AsyncSession = Depends
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(404, "User not found")
+    _assert_can_manage(current, user)
+    if body.password is not None:
+        problem = validate_password_strength(body.password)
+        if problem:
+            raise HTTPException(400, problem)
+    if user.id == current.id and (body.role not in (None, user.role) or body.is_active is False or body.is_suspended):
+        raise HTTPException(400, "You cannot change your own role or disable your own account")
     email_changed = body.email is not None and body.email != user.email
     for field, val in body.model_dump(exclude_none=True).items():
         if field == "role":
             # Only superadmin can grant or revoke the superadmin role
             from app.models.user import Role as _Role
-            if (val == _Role.superadmin or user.role == _Role.superadmin) and current.role != _Role.superadmin:
+            if val == _Role.superadmin and current.role != _Role.superadmin:
                 raise HTTPException(403, "Only a superadmin can change the superadmin role")
         if field == "password":
-            setattr(user, "hashed_password", hash_password(val))
+            user.hashed_password = await hash_password_async(val)
+            user.password_changed_at = datetime.now(timezone.utc)
         else:
             setattr(user, field, val)
     await db.commit()
+    if body.password is not None or body.is_active is False or body.is_suspended or body.role is not None:
+        await revoke_user_sessions(user.id)
     # If a superadmin's email was changed, re-sync ACME_EMAIL in .env
     from app.models.user import Role as _Role
     if email_changed and user.role == _Role.superadmin:
         try:
             from app.main import _sync_acme_email
-            import asyncio as _asyncio
-            _asyncio.create_task(_sync_acme_email())
+            spawn(_sync_acme_email())
         except Exception:
             pass
     return {"ok": True}
@@ -176,5 +204,6 @@ async def delete_user(user_id: int, db: AsyncSession = Depends(get_db), current=
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(404, "User not found")
+    _assert_can_manage(current, user)
     await db.delete(user)
     await db.commit()
