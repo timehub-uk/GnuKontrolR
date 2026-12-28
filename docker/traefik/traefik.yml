@@ -1,3 +1,7 @@
+# The container replaces __ACME_EMAIL__ with ACME_EMAIL from .env when it starts.
+
+ping: {}   # used by the container health check
+
 api:
   dashboard: true
   insecure: false
@@ -8,6 +12,9 @@ entryPoints:
 
   websecure:
     address: ":443"
+    # Web routers that name no entry point use this one. Otherwise they also attach
+    # to the mail ports, and Traefik then holds back the mail server's greeting.
+    asDefault: true
 
   smtp:
     address: ":25"
@@ -25,16 +32,15 @@ entryPoints:
 certificatesResolvers:
   le:
     acme:
-      email: "panel@resemble.media"  # set by secrets-init.sh
+      email: "__ACME_EMAIL__"
       storage: /certs/acme.json
       httpChallenge:
         entryPoint: web
 
 providers:
   docker:
-    # Route through docker-api-proxy (nginx) which rewrites legacy v1.24
-    # API paths to v1.47, required for Docker Engine 29+ (min API 1.40).
-    endpoint: "tcp://docker-api-proxy:2375"
+    # Read-only port of the Docker API proxy (docker/docker-api-proxy/nginx.conf)
+    endpoint: "tcp://webpanel_docker_api_proxy:2376"
     exposedByDefault: false
     network: webpanel_net
 

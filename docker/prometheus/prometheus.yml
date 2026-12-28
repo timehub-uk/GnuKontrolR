@@ -19,6 +19,8 @@ scrape_configs:
     static_configs:
       - targets: ["webpanel:8000"]
     metrics_path: /api/metrics
+    authorization:
+      credentials_file: /tmp/metrics_token   # written from METRICS_TOKEN when the container starts
 
   # Redis metrics (if redis_exporter added later)
   # - job_name: "redis"

@@ -29,6 +29,7 @@ import threading
 import secrets
 import string
 import urllib.request
+import tarfile
 import tempfile
 from collections import defaultdict
 from pathlib import Path
@@ -2514,6 +2515,18 @@ def site_backup_list():
     return jsonify({"backups": backups})
 
 
+def _new_backup_path(kind: str) -> Path:
+    """Reserve a new file name, so that two backups in the same second don't overwrite each other."""
+    ts = int(time.time())
+    while True:
+        dest = BACKUPS_DIR / f"site-backup-{kind}-{ts}.tar.gz"
+        try:
+            dest.touch(exist_ok=False)
+            return dest
+        except FileExistsError:
+            ts += 1
+
+
 @app.post("/site-backup/create")
 def site_backup_create():
     """Create a site backup.  body.type = website (default) | files | db | full."""
@@ -2528,10 +2541,6 @@ def site_backup_create():
     backup_type = type_map.get(backup_type_raw, "website")
 
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-
-    ts       = int(time.time())
-    filename = f"site-backup-{backup_type}-{ts}.tar.gz"
-    dest     = BACKUPS_DIR / filename
 
     include_files  = backup_type in ("website", "files", "full")
     include_db     = backup_type in ("website", "db", "full")
@@ -2555,7 +2564,12 @@ def site_backup_create():
                 log.error("Database dump failed: %s", exc)
                 return jsonify({"ok": False, "error": f"Database dump failed, so no backup was made ({exc})"}), 500
 
+        if not parts:
+            return jsonify({"ok": False, "error": "This site has nothing to back up yet"}), 400
+
         # Build tar.gz
+        dest          = _new_backup_path(backup_type)
+        filename      = dest.name
         dest_resolved = dest.resolve()
         dest_resolved_str = str(dest_resolved)
         base_backup_dir_str = str(BACKUPS_DIR.resolve())
@@ -2576,8 +2590,6 @@ def site_backup_create():
             if not allowed:
                 abort(400)
             cmd += ["-C", str(p.parent), p.name]
-        if not parts:
-            return jsonify({"ok": False, "error": "This site has nothing to back up yet"}), 400
         # tar exits with 1 when a file changed while it was read, which is normal on a live site
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
         if r.returncode not in (0, 1):
@@ -2594,13 +2606,105 @@ def site_backup_create():
                     "checksum_sha256": _sha256(dest_resolved)})
 
 
+def _backup_path(filename: str) -> Path:
+    if not re.fullmatch(r'site-backup-[\w-]+\.tar\.gz', filename):
+        abort(400)
+    return BACKUPS_DIR / filename
+
+
+def _backup_parts(archive: Path) -> set[str]:
+    """Top-level names of a backup archive. Raises tarfile.TarError when it is not one."""
+    with tarfile.open(archive, "r:gz") as tar:
+        return {m.name.split("/", 1)[0] for m in tar}
+
+
+_RESTORABLE = {"html", "database-local.sql", "database-shared.sql"}
+
+
+@app.post("/site-backup/upload")
+def site_backup_upload():
+    """Add a backup file that was downloaded earlier."""
+    _verify_token()
+    if "file" not in request.files:
+        abort(400)
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = _new_backup_path("upload")
+    request.files["file"].save(dest)
+    try:
+        usable = _backup_parts(dest) & _RESTORABLE
+    except (tarfile.TarError, OSError, EOFError, ValueError):
+        usable = set()
+    if not usable:
+        dest.unlink(missing_ok=True)
+        return jsonify({"ok": False, "error": "This file is not a site backup"}), 400
+    return jsonify({"ok": True, "filename": dest.name})
+
+
+def _load_dump(dump: Path, args: list[str], password: str) -> None:
+    # Dumps can be uploaded and the mysql client can run shell commands found in them,
+    # so it does not run as root.
+    with open(dump, "rb") as fh:
+        r = subprocess.run(
+            ["runuser", "-u", "www-data", "--", "mysql", *args],
+            stdin=fh, capture_output=True, timeout=1500, env={"PATH": os.environ["PATH"], "MYSQL_PWD": password},
+        )
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.decode(errors="replace").strip()[:300])
+
+
+@app.post("/site-backup/restore/<filename>")
+def site_backup_restore(filename: str):
+    """Replace the web files and databases with those in a backup.
+
+    Everything is unpacked and checked before the live site is touched. Service settings
+    in a full backup are left out: they have their own snapshots.
+    """
+    _verify_token()
+    archive = _backup_path(filename)
+    if not archive.is_file():
+        abort(404)
+    restored = []
+    with tempfile.TemporaryDirectory(dir=BACKUPS_DIR) as tmp:
+        try:
+            with tarfile.open(archive, "r:gz") as tar:
+                wanted = [m for m in tar if m.name.split("/", 1)[0] in _RESTORABLE]
+                tar.extractall(tmp, members=wanted, filter="data")
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            log.error("Cannot unpack %s: %s", filename, exc)
+            return jsonify({"ok": False, "error": "The backup file is damaged. Nothing was changed."}), 400
+        unpacked = Path(tmp)
+        try:
+            dump = unpacked / "database-local.sql"
+            if dump.is_file():
+                _load_dump(dump, [f"--socket={MYSQL_SOCKET}", "-uroot"], _mysql_root_pass())
+                restored.append("database")
+            dump = unpacked / "database-shared.sql"
+            if dump.is_file():
+                host, name, user = (os.environ.get(k, "") for k in ("DB_HOST", "DB_NAME", "DB_USER"))
+                _load_dump(dump, [f"--host={host}", f"--user={user}", name], os.environ.get("DB_PASS", ""))
+                restored.append("shared database")
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            log.error("Database restore failed: %s", exc)
+            return jsonify({"ok": False, "error": f"Database restore failed, web files were not changed ({exc})"}), 500
+        files = unpacked / "html"
+        if files.is_dir():
+            subprocess.run(["chown", "-R", "www-data:www-data", str(files)], check=True)
+            for item in PUBLIC_ROOT.iterdir():   # the folder itself is a mount
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+            subprocess.run(["cp", "-a", f"{files}/.", str(PUBLIC_ROOT)], check=True)
+            restored.append("files")
+    if not restored:
+        return jsonify({"ok": False, "error": "This backup holds no files or databases"}), 400
+    return jsonify({"ok": True, "restored": restored})
+
+
 @app.delete("/site-backup/<filename>")
 def site_backup_delete(filename: str):
     _verify_token()
-    # Sanitise — only allow safe filenames
-    if not re.match(r'^site-backup-[\w\-]+\.tar\.gz$', filename):
-        abort(400)
-    f = BACKUPS_DIR / filename
+    f = _backup_path(filename)
     if f.exists():
         f.unlink()
     return jsonify({"ok": True})
@@ -2609,9 +2713,7 @@ def site_backup_delete(filename: str):
 @app.get("/site-backup/download/<filename>")
 def site_backup_download(filename: str):
     _verify_token()
-    if not re.match(r'^site-backup-[\w\-]+\.tar\.gz$', filename):
-        abort(400)
-    f = BACKUPS_DIR / filename
+    f = _backup_path(filename)
     if not f.exists():
         abort(404)
     from flask import send_file

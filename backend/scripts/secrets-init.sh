@@ -28,22 +28,12 @@ ENV_SOURCE="${PROJECT_ROOT}/.env"              # may be in /opt/gnukontrolr or h
 [[ -f "$ENV_SOURCE" ]] || ENV_SOURCE="${HOME}/GnuKontrolR/.env"
 DOCKER_COMPOSE="${PROJECT_ROOT}/docker-compose.yml"
 
-# ── Update UUID in docker-compose files ────────────────────────────────────
-_update_compose_uuid() {
-    local uuid="$1"
-    local compose_files=(
-        "${PROJECT_ROOT}/docker-compose.yml"
-        "/opt/gnukontrolr/docker-compose.yml"
-        "${PROJECT_ROOT}/docker-compose.secrets.yml"
-        "/opt/gnukontrolr/docker-compose.secrets.yml"
-    )
-    for compose_file in "${compose_files[@]}"; do
-        if [[ -f "$compose_file" ]]; then
-            # Replace old UUID pattern (if any) with the current one
-            sed -i "s|/opt/gnukontrolr/secrets/[0-9a-f-]*/|/opt/gnukontrolr/secrets/${uuid}/|g" "$compose_file"
-            ok "Updated UUID in ${compose_file}"
-        fi
-    done
+# ── Tell docker compose where the vault is ─────────────────────────────────
+_set_vault_path() {
+    if [[ -f "$ENV_SOURCE" ]]; then
+        _set_env_var "$ENV_SOURCE" SECRETS_PATH "$(get_vault_path)"
+        ok "Set SECRETS_PATH in ${ENV_SOURCE}"
+    fi
 }
 
 # ── Print vault status ───────────────────────────────────────────────────────
@@ -95,7 +85,7 @@ _setup_pdns_key() {
 
     # 1. Generate the 2-pair key
     api_key=$(generate_api_key)
-    info "PowerDNS API key: ${DIM}${api_key}${NC}"
+    info "Generated a new PowerDNS API key" >&2
 
     # 2. Write vault copy of pdns.conf (backup / audit)
     pdns_vault_path="${vault}/config/pdns.conf"
@@ -141,26 +131,14 @@ _setup_pdns_key() {
         fi
     done
 
-    # 6. Update docker-compose — ensure the env var mapping is correct
-    for compose_file in "${PROJECT_ROOT}/docker-compose.yml" \
-                        "/opt/gnukontrolr/docker-compose.yml"; do
-        if [[ -f "$compose_file" ]]; then
-            # Ensure PDNS_AUTH_API_KEY references PDNS_API_KEY (not a literal fallback)
-            if grep -q "PDNS_AUTH_API_KEY=" "$compose_file"; then
-                sed -i 's|PDNS_AUTH_API_KEY=\${PDNS_API_KEY:-.*}|PDNS_AUTH_API_KEY=${PDNS_API_KEY}|' "$compose_file"
-                ok "Updated docker-compose PDNS_AUTH_API_KEY mapping"
-            fi
-        fi
-    done
-
     echo "$api_key"
 }
 
-# ── Write ACME email into Traefik static config ─────────────────────────────
-# Reads ACME_EMAIL from the .env and writes it into docker/traefik/traefik.yml
-# so Let's Encrypt registration uses the correct contact address.
+# ── Check the ACME email ────────────────────────────────────────────────────
+# Traefik takes the Let's Encrypt contact address from ACME_EMAIL in .env when its
+# container starts.
 _setup_acme_email() {
-    local email traefik_yml
+    local email
 
     # Read email from .env (check multiple locations)
     email=""
@@ -172,24 +150,14 @@ _setup_acme_email() {
     done
 
     if [[ -z "$email" ]]; then
-        warn "ACME_EMAIL not found in any .env — using fallback placeholder"
-        warn "Set ACME_EMAIL in your .env and re-run with --update-acme-email"
-        email="admin@example.com"
+        warn "ACME_EMAIL is not set in .env — Let's Encrypt cannot warn you about expiring certificates"
+        return 0
     fi
 
     # Reject example.com domain
     if [[ "$email" == *"@example.com" ]]; then
         die "ACME_EMAIL=${email} uses forbidden domain example.com. Set a real email in .env (e.g. ACME_EMAIL=admin@yourdomain.com)"
     fi
-
-    # Update the static config file(s)
-    for traefik_yml in "${PROJECT_ROOT}/docker/traefik/traefik.yml" \
-                       "/opt/gnukontrolr/docker/traefik/traefik.yml"; do
-        if [[ -f "$traefik_yml" ]]; then
-            sed -i "s|^\( *email: \).*|\1\"${email}\"  # set by secrets-init.sh|" "$traefik_yml"
-            ok "Updated ACME email → ${traefik_yml} (${email})"
-        fi
-    done
 
     # Also ensure it's set in all .env files
     for src_env in "${ENV_SOURCE}" "${PROJECT_ROOT}/.env" "/opt/gnukontrolr/.env"; do
@@ -254,16 +222,14 @@ init_vault() {
     _setup_pdns_key > /dev/null
 
     # ══════════════════════════════════════════════════════════════════════
-    # Write ACME email into Traefik static config — reads from .env so
-    # Let's Encrypt registration uses the correct contact address.
+    # Let's Encrypt contact address
     # ══════════════════════════════════════════════════════════════════════
     _setup_acme_email
 
     # Generate security matrix manifest
     bash "${SCRIPT_DIR}/write-secrets-manifest.sh" 2>&1 | sed 's/^/    /'
 
-    # Update docker-compose files with the new UUID
-    _update_compose_uuid "$uuid"
+    _set_vault_path
 
     # Lock down permissions
     lockdown_secrets
@@ -361,7 +327,7 @@ migrate_existing() {
         fi
     done
 
-    # .env.webpanel from customer sites (contains passwords)
+    # .env.webpanel files that older site images left in the web root (contain passwords)
     find /var/webpanel/sites -name ".env.webpanel" -type f 2>/dev/null | while read -r f; do
         local site_rel
         site_rel="${f#/var/webpanel/sites/}"
@@ -409,19 +375,17 @@ case "${1:-}" in
         if ! is_vault_initialized; then
             die "Vault not initialised. Run without flags first."
         fi
-        old_key=$(read_secret "config/pdns.conf" 2>/dev/null | grep "^api-key=
-        new_key=$(_setup_pdns_key)
-        echo ""
-        echo -e "  ${YELLOW}Old key:${NC} ${old_key}"
-        echo -e "  ${GREEN}New key:${NC} ${new_key}"
+        old_key=$(read_secret "config/pdns.conf" 2>/dev/null | grep "^api-key=" | cut -d= -f2- || true)
+        new_key=$(_setup_pdns_key | tail -1)
+        [[ -n "$new_key" && "$new_key" != "$old_key" ]] || die "The PowerDNS API key did not change"
         echo ""
         # Update manifest
         bash "${SCRIPT_DIR}/write-secrets-manifest.sh" 2>&1 | sed 's/^/    /'
         lockdown_secrets
         echo ""
         echo -e "${GREEN}${BOLD}━━━ PDNS API key rotated ───────────${NC}"
-        echo -e "  ${YELLOW}⚠ Next step:${NC} Restart PowerDNS and webpanel containers:"
-        echo -e "     docker restart webpanel_powerdns webpanel_api"
+        echo -e "  ${YELLOW}⚠ Next step:${NC} Apply the new key:"
+        echo -e "     sudo bash setup.sh restart"
         echo ""
         ;;
     --update-acme-email|-a)
@@ -429,9 +393,9 @@ case "${1:-}" in
         echo -e "${BOLD}━━━ Updating ACME Email ──────────────${NC}"
         _setup_acme_email
         echo ""
-        echo -e "${GREEN}${BOLD}━━━ ACME email updated ────────────${NC}"
+        echo -e "${GREEN}${BOLD}━━━ ACME email checked ────────────${NC}"
         echo -e "  ${YELLOW}⚠ Next step:${NC} Restart Traefik to pick up the new email:"
-        echo -e "     docker restart webpanel_traefik"
+        echo -e "     sudo bash setup.sh restart"
         echo ""
         ;;
     --help|-h)
@@ -441,7 +405,7 @@ case "${1:-}" in
         echo "  --status                 Print vault status"
         echo "  --migrate                Migrate existing secrets into the vault"
         echo "  --rotate-pdns-key        Generate a new 2-pair PDNS API key"
-        echo "  --update-acme-email      Write ACME_EMAIL from .env into traefik.yml"
+        echo "  --update-acme-email      Copy ACME_EMAIL to every .env in use"
         echo "  --help                   This message"
         ;;
     *)
