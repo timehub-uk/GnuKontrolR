@@ -3,7 +3,7 @@
 A self-hosted, multi-domain web hosting control panel — faster and lighter than Plesk.
 Built with FastAPI + React + Docker. Every site runs in its own isolated container.
 
-![License](https://img.shields.io/badge/license-MIT-blue) ![Docker](https://img.shields.io/badge/docker-required-blue) ![Python](https://img.shields.io/badge/python-3.12+-green) ![React](https://img.shields.io/badge/react-18-blue)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue) ![Docker](https://img.shields.io/badge/docker-required-blue) ![Python](https://img.shields.io/badge/python-3.12+-green) ![React](https://img.shields.io/badge/react-19-blue)
 
 ---
 
@@ -43,7 +43,7 @@ The installer will:
 2. Clone the repo to `/opt/gnukontrolr`
 3. Prompt for your panel domain, mail hostname, Let's Encrypt email, and timezone
 4. Generate a secure `.env` with random secrets
-5. Build the React frontend
+5. Build the images (this includes the frontend)
 6. Start all Docker services
 7. Prompt to create the superadmin account
 
@@ -60,14 +60,9 @@ cd /opt/gnukontrolr
 cp .env.example .env
 nano .env          # fill in your domain, secrets, and email
 
-# 3. Build frontend (requires Node.js 18+)
-cd frontend && npm ci && npm run build && cd ..
-
-# 4. Start all services
-docker compose up -d --build
-
-# 5. Create the superadmin account
-bash setup.sh add-user
+# 3. Create the directories and keys, build the images and start everything.
+#    The installer keeps the values of an existing .env.
+sudo bash setup.sh install
 ```
 
 ---
@@ -82,7 +77,7 @@ Redis 7          — shared cache, session store
 Postfix          — outbound SMTP relay
 Dovecot          — IMAP / POP3 mail delivery
 FastAPI          — control panel REST API (Python 3.12)
-React 18         — frontend SPA (Vite + Tailwind CSS)
+React 19         — frontend SPA (Vite + Tailwind CSS)
 Prometheus       — metrics scraper (host + containers)
 Grafana          — live dashboards
 Node Exporter    — host-level metrics
@@ -108,7 +103,7 @@ Each customer site runs in a dedicated container (`webpanel/php-site:8.2`) with:
 - **Internal tooling:** `/api/internal/security-audit` and `/api/internal/debug` (admin-only) for automated security review and diagnostics.
 - **Compliance:** See `COMPLIANCE.md` for SOC 2 / GDPR / ISO 27001 / NIST / CMMC readiness matrix.
 - **Secrets:** dotenvx encrypted env; secrets only via `dotenvx set`. No secrets in `VITE_`/`NEXT_PUBLIC_`.
-- **Dependencies:** 0 known vulnerabilities (pip-audit + npm audit). All 27 Dependabot PRs resolved.
+- **Dependencies:** Dependabot checks for updates every week.
 
 ## Management
 
@@ -120,8 +115,11 @@ bash setup.sh status          # show container status
 bash setup.sh logs            # tail all logs
 bash setup.sh logs webpanel   # tail one service's logs
 bash setup.sh update          # pull latest code + rebuild
-bash setup.sh backup          # dump MySQL + .env to backups/
+bash setup.sh repair          # fix permissions, add missing .env settings
+bash setup.sh test            # check that every service works
+bash setup.sh backup          # databases, sites, mail, DNS, settings and keys
 bash setup.sh restore         # restore from a backup
+bash setup.sh rotate-secrets  # new signing key, database and Redis passwords
 bash setup.sh reset-pass      # reset a user's password
 bash setup.sh add-user        # add a panel user (prompts for role)
 bash setup.sh uninstall       # remove containers (data volumes kept)
@@ -136,15 +134,24 @@ bash setup.sh uninstall       # remove containers (data volumes kept)
 | 80 | HTTP | Traefik — redirects to HTTPS |
 | 443 | HTTPS | Traefik — all customer domains + panel |
 | 53 | DNS | PowerDNS |
-| 25 | SMTP | Postfix (outbound relay) |
-| 587 | Submission | Postfix (authenticated mail) |
-| 143 | IMAP | Dovecot |
-| 993 | IMAPS | Dovecot (TLS) |
-| 110 | POP3 | Dovecot |
-| 995 | POP3S | Dovecot (TLS) |
+| 25 | SMTP | Postfix (outbound relay), this server only |
+| 587 | Submission | Postfix, this server only |
+| 143 | IMAP | Dovecot, this server only unless `MAIL_BIND_ADDRESS` is set |
+| 993 | IMAPS | Dovecot (TLS), same |
+| 110 | POP3 | Dovecot, same |
+| 995 | POP3S | Dovecot (TLS), same |
+| 5335 | DNS | Internal resolver, this server only unless `LOCALDNS_BIND_ADDRESS` is set |
 | 8000 | Panel API | Internal only (Traefik proxy) |
-| 3000 | Grafana | Internal only (Traefik proxy) |
+| 3000 | Grafana | Traefik serves it at `/grafana/` on the panel domain |
 | 10200–14999 | SSH/SFTP | Per-domain, loopback-bound |
+
+---
+
+## Updating
+
+`sudo bash setup.sh update` updates the panel, not the site containers that already run.
+Open **Docker** in the panel and press **Rebuild** on each site to move it to the new image.
+A rebuild keeps the site's files and databases.
 
 ---
 
@@ -183,7 +190,7 @@ GnuKontrolR/
 │           ├── admin_content.py /api/admin/content — PIN-protected file viewer
 │           └── marketplace.py /api/marketplace — one-click app catalogue
 │
-├── frontend/                React 18 SPA (Vite + Tailwind CSS)
+├── frontend/                React 19 SPA (Vite + Tailwind CSS)
 │   ├── src/
 │   │   ├── pages/           Full-page views (one per panel section)
 │   │   ├── components/      Shared UI components
@@ -192,7 +199,7 @@ GnuKontrolR/
 │   │   │   ├── api.js       Axios instance with UUID event ID tracing
 │   │   │   ├── ws.js        WebSocket helper
 │   │   │   └── pageCache.js Client-side page cache
-│   │   └── context/         AuthContext — token storage + user state
+│   │   └── context/         AuthContext — user state (the session is an httpOnly cookie)
 │   ├── vite.config.js       Dev proxy → localhost:8000
 │   └── tailwind.config.js
 │
@@ -224,4 +231,6 @@ GnuKontrolR/
 
 ---
 
+## License
 
+[GNU General Public License v3.0](LICENSE)

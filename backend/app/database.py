@@ -1,9 +1,11 @@
 """SQLite database setup with SQLAlchemy async."""
 
+import fcntl
 import logging
 import os
 import re
 import sys
+from contextlib import contextmanager
 
 # Optional at-rest encryption via SQLCipher.
 # Set DB_ENCRYPTION_KEY in .env to enable. Requires sqlcipher3 (pip install sqlcipher3).
@@ -35,8 +37,8 @@ log = logging.getLogger(__name__)
 if log_msg:
     log.info(log_msg) if _SQLCIPHER_AVAILABLE else log.warning(log_msg)
 
-DB_PATH = Path(__file__).parent.parent / "data" / "webpanel.db"
-DB_PATH.parent.mkdir(exist_ok=True)
+DB_PATH = Path(os.environ.get("PANEL_DB_PATH") or Path(__file__).parent.parent / "data" / "webpanel.db")
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
 
@@ -53,7 +55,7 @@ if _DB_ENCRYPTION_KEY and _SQLCIPHER_AVAILABLE:
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlcipher_key(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
-        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39)*2)
+        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39) * 2)
         cursor.execute("PRAGMA key = '" + safe_key + "'")
         cursor.close()
 
@@ -146,6 +148,14 @@ async def _run_column_migrations(conn) -> None:
                 await conn.execute(text(ddl))
 
 
+@contextmanager
+def startup_lock():
+    """Let one process at a time prepare the database. Both API workers start together."""
+    with open(f"{DB_PATH}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 async def init_db():
     from app.models import (
         user,
@@ -174,8 +184,15 @@ async def init_db():
         secondary_service_blob,
     )  # noqa
 
+    with startup_lock():
+        await _create_schema()
+
+
+async def _create_schema():
     async with engine.begin() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
         await conn.execute(text("PRAGMA busy_timeout=5000"))
         await conn.run_sync(Base.metadata.create_all)
         await _run_column_migrations(conn)
+        # create_all does not add indexes to a table that already exists
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_domains_owner_id ON domains (owner_id)"))

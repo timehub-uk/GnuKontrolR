@@ -136,7 +136,7 @@ function FileEditor({ domain, area, path, onClose, onSaved }) {
             {saving ? <Loader size={12} className="animate-spin" /> : <Save size={12} />}
             Save
           </button>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-panel-elevated transition-colors">
+          <button aria-label="Close" onClick={onClose} className="p-1.5 rounded-lg text-ink-muted hover:text-ink-primary hover:bg-panel-elevated transition-colors">
             <X size={14} />
           </button>
         </div>
@@ -146,7 +146,7 @@ function FileEditor({ domain, area, path, onClose, onSaved }) {
           <div className="w-6 h-6 border-2 border-brand border-t-transparent rounded-full animate-spin" />
         </div>
       ) : (
-        <textarea
+        <textarea aria-label="File contents"
           value={content}
           onChange={e => setContent(e.target.value)}
           className="flex-1 bg-panel-base text-[12px] font-mono text-ink-primary p-4 resize-none focus:outline-none"
@@ -178,7 +178,7 @@ function NewItemDialog({ type, currentPath, onConfirm, onClose }) {
         <h3 className="text-[14px] font-semibold text-ink-primary">
           {type === 'folder' ? 'New Folder' : 'New File'}
         </h3>
-        <input
+        <input aria-label={type === 'folder' ? 'folder-name' : 'filename.php'}
           ref={inputRef}
           value={name}
           onChange={e => setName(e.target.value)}
@@ -246,7 +246,7 @@ export default function FilesPage() {
 
   // Load domains
   useEffect(() => {
-    api.get('/api/domains').then(r => {
+    api.get('/api/domains/').then(r => {
       const list = r.data?.domains || r.data || [];
       setDomains(list);
       if (list.length) setDomain(list[0].name || list[0]);
@@ -303,7 +303,7 @@ export default function FilesPage() {
     }
   };
 
-  const deleteItem = async (name, isDir) => {
+  const deleteItem = async (name) => {
     const fullPath = path ? `${path}/${name}` : name;
     try {
       await api.delete(`/api/container/${domain}/files`, { params: { path: fullPath, area } });
@@ -378,7 +378,7 @@ export default function FilesPage() {
       {/* Domain + area selectors */}
       <div className="flex flex-wrap gap-3 items-center">
         {/* Domain picker */}
-        <select
+        <select aria-label="Domain"
           value={domain}
           onChange={e => { setDomain(e.target.value); setPath(''); }}
           className="bg-panel-card border border-panel-subtle rounded-xl px-3 py-2 text-[13px] text-ink-primary focus:outline-none focus:border-brand"
@@ -422,7 +422,7 @@ export default function FilesPage() {
           >
             <Plus size={13} /> New File
           </button>
-          <button
+          <button aria-label="Refresh"
             onClick={() => loadFiles(domain, area, path)}
             disabled={loading}
             className="p-2 rounded-xl text-ink-muted hover:text-ink-primary hover:bg-panel-elevated transition-colors"
@@ -544,7 +544,7 @@ export default function FilesPage() {
             </thead>
             <tbody className="divide-y divide-panel-subtle/40">
               {/* Directories first */}
-              {dirs.map((entry, i) => (
+              {dirs.map(entry => (
                 <tr
                   key={entry.name}
                   className="hover:bg-panel-elevated/30 cursor-pointer transition-colors"

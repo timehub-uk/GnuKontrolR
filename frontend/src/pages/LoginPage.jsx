@@ -97,7 +97,7 @@ function Orbs() {
 
 // ── Login page ────────────────────────────────────────────────────────────────
 export default function LoginPage() {
-  const { login, setUser }  = useAuth();
+  const { login, refreshUser } = useAuth();
   const navigate   = useNavigate();
   const [form, setForm]   = useState({ username: '', password: '' });
   const [error, setError] = useState('');
@@ -148,10 +148,9 @@ export default function LoginPage() {
     setError('');
     setMfaLoading(true);
     try {
-      const { data } = await api.post('/api/auth/mfa-verify', { mfa_token: mfaToken, code: mfaCode });
+      const { data } = await api.post('/api/auth/mfa-verify', { mfa_token: mfaToken, code: mfaCode.trim() });
       setAccessToken(data.access_token);
-      const me = await api.get('/api/auth/me');
-      setUser(me.data);
+      await refreshUser();
       navigate('/');
     } catch (err) {
       setError(err.response?.data?.detail || 'Invalid MFA code.');
@@ -193,19 +192,24 @@ export default function LoginPage() {
           {mfaStep ? (
             <form onSubmit={submitMfa} className="space-y-4" noValidate>
               <div>
-                <label className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
-                  Authenticator Code
+                <label htmlFor="login-code" className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
+                  Authenticator or recovery code
                 </label>
                 <input
+                  id="login-code"
                   className="input"
                   value={mfaCode}
                   onChange={e => setMfaCode(e.target.value)}
                   placeholder="123456"
                   autoFocus
-                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  aria-describedby="login-code-hint"
                 />
+                <p id="login-code-hint" className="text-[11px] text-ink-muted mt-1.5">
+                  Lost your phone? Enter one of your recovery codes instead.
+                </p>
               </div>
-              {error && <p className="text-red-400 text-sm">{error}</p>}
+              {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
               <button type="submit" disabled={mfaLoading || !mfaCode.trim()} className="btn-primary w-full py-2.5 text-[14px]">
                 {mfaLoading ? 'Verifying...' : 'Verify Code'}
               </button>
@@ -217,10 +221,11 @@ export default function LoginPage() {
           <form onSubmit={submit} className="space-y-4" noValidate>
             {/* Username */}
             <div>
-              <label className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
+              <label htmlFor="login-username" className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
                 Username
               </label>
               <input
+                id="login-username"
                 className="input"
                 value={form.username}
                 onChange={e => setForm(f => ({ ...f, username: e.target.value }))}
@@ -233,11 +238,12 @@ export default function LoginPage() {
 
             {/* Password */}
             <div>
-              <label className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
+              <label htmlFor="login-password" className="block text-[11px] font-semibold text-ink-muted uppercase tracking-wider mb-1.5">
                 Password
               </label>
               <div className="relative">
                 <input
+                  id="login-password"
                   className="input pr-10"
                   type={show ? 'text' : 'password'}
                   value={form.password}
@@ -249,7 +255,6 @@ export default function LoginPage() {
                   type="button"
                   onClick={() => setShow(s => !s)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink-secondary transition-colors"
-                  tabIndex={-1}
                   aria-label={show ? 'Hide password' : 'Show password'}
                 >
                   {show ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -259,7 +264,7 @@ export default function LoginPage() {
 
             {/* Error */}
             {error && (
-              <div className="flex items-start gap-2 bg-bad/10 border border-bad/20 rounded-lg px-3 py-2.5 animate-fade-in">
+              <div role="alert" className="flex items-start gap-2 bg-bad/10 border border-bad/20 rounded-lg px-3 py-2.5 animate-fade-in">
                 <svg className="w-3.5 h-3.5 text-bad-light flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/>
                 </svg>
@@ -267,11 +272,7 @@ export default function LoginPage() {
               </div>
             )}
 
-            {/* Submit — only visible when both fields have content */}
-            <div
-              className="transition-all duration-200 overflow-hidden"
-              style={{ maxHeight: canSubmit ? '60px' : '0', opacity: canSubmit ? 1 : 0 }}
-            >
+            <div>
               <button
                 type="submit"
                 disabled={loading || !canSubmit}

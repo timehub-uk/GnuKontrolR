@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import {
   useReactTable,
   getCoreRowModel,
@@ -38,10 +38,12 @@ export default function DataTable({ columns, data, loading = false, emptyMessage
             value={globalFilter}
             onChange={e => setGlobalFilter(e.target.value)}
             placeholder="Search…"
+            aria-label="Search the table"
             className="input pl-8 text-sm w-full"
           />
         </div>
         <select
+          aria-label="Rows per page"
           value={pagination.pageSize}
           onChange={e => table.setPageSize(Number(e.target.value))}
           className="input text-sm w-28"
@@ -115,6 +117,7 @@ export default function DataTable({ columns, data, loading = false, emptyMessage
           </span>
           <div className="flex items-center gap-1">
             <button
+              aria-label="Previous page"
               onClick={() => table.previousPage()}
               disabled={!table.getCanPreviousPage()}
               className="p-1.5 rounded hover:bg-panel-elevated disabled:opacity-30 transition-colors"
@@ -122,6 +125,7 @@ export default function DataTable({ columns, data, loading = false, emptyMessage
               <ChevronLeft size={13} />
             </button>
             <button
+              aria-label="Next page"
               onClick={() => table.nextPage()}
               disabled={!table.getCanNextPage()}
               className="p-1.5 rounded hover:bg-panel-elevated disabled:opacity-30 transition-colors"

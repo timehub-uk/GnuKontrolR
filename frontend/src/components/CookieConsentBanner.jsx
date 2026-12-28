@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Cookie, X, CheckCircle } from 'lucide-react';
+import { Cookie, X } from 'lucide-react';
 import api from '../utils/api';
 
 const COOKIE_CATEGORIES = [
@@ -25,7 +25,7 @@ export default function CookieConsentBanner() {
       .then((res) => {
         const items = res.data?.consents || [];
         const cc = items.find((c) => c.consent_type === 'cookies');
-        setVisible(!cc?.accepted);
+        setVisible(!cc?.granted);
       })
       .catch(() => setVisible(true))
       .finally(() => setLoaded(true));
@@ -79,7 +79,7 @@ export default function CookieConsentBanner() {
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ink-primary">Cookie Consent</h3>
-              <button
+              <button aria-label="Close"
                 onClick={() => setVisible(false)}
                 className="p-1 rounded hover:bg-panel-hover text-ink-muted hover:text-ink-primary"
               >

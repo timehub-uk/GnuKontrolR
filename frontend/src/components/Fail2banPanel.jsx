@@ -5,11 +5,27 @@
 import { useState, useEffect } from 'react';
 import {
   Shield, ShieldOff, Plus, Trash2, Loader, RefreshCw,
-  CheckCircle, XCircle, Globe, Ban, ToggleLeft, ToggleRight,
+  CheckCircle, Globe, Ban, ToggleLeft, ToggleRight,
 } from 'lucide-react';
 import api from '../utils/api';
 
 // ── Jails panel ────────────────────────────────────────────────────────────────
+
+function JailField({ label, field, form, setForm, type = 'text', ...props }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <label htmlFor={`jail-${field}`} className="text-[10px] text-gray-400">{label}</label>
+      <input
+        id={`jail-${field}`}
+        type={type}
+        value={form[field]}
+        onChange={e => setForm(f => ({ ...f, [field]: type === 'number' ? +e.target.value : e.target.value }))}
+        className="input text-sm"
+        {...props}
+      />
+    </div>
+  );
+}
 
 function JailsPanel() {
   const [jails,   setJails]   = useState([]);
@@ -79,25 +95,12 @@ function JailsPanel() {
     }
   };
 
-  const F = ({ label, field, type = 'text', ...props }) => (
-    <div className="flex flex-col gap-0.5">
-      <label className="text-[10px] text-gray-400">{label}</label>
-      <input
-        type={type}
-        value={form[field]}
-        onChange={e => setForm(f => ({ ...f, [field]: type === 'number' ? +e.target.value : e.target.value }))}
-        className="input text-sm"
-        {...props}
-      />
-    </div>
-  );
-
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 justify-between">
         <p className="text-[12px] text-gray-400">{jails.length} jails configured</p>
         <div className="flex gap-2">
-          <button onClick={load} disabled={loading} className="btn-ghost text-xs flex items-center gap-1 px-2 py-1">
+          <button aria-label="Refresh" onClick={load} disabled={loading} className="btn-ghost text-xs flex items-center gap-1 px-2 py-1">
             <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
           </button>
           <button onClick={applyAll} disabled={appling} className="btn-ghost text-xs flex items-center gap-1.5 px-3 py-1.5">
@@ -113,15 +116,15 @@ function JailsPanel() {
       {adding && (
         <div className="bg-panel-800 border border-brand-700/30 rounded-xl p-4 space-y-3">
           <div className="grid grid-cols-2 gap-2">
-            <F label="Jail name" field="name" placeholder="e.g. nginx-http-auth" />
-            <F label="Filter" field="filter_name" placeholder="nginx-http-auth" />
-            <F label="Max retries" field="maxretry" type="number" />
-            <F label="Find time (s)" field="findtime" type="number" />
-            <F label="Ban time (s, -1=permanent)" field="bantime" type="number" />
-            <F label="Port" field="port" placeholder="http,https" />
+            <JailField form={form} setForm={setForm} label="Jail name" field="name" placeholder="e.g. nginx-http-auth" />
+            <JailField form={form} setForm={setForm} label="Filter" field="filter_name" placeholder="nginx-http-auth" />
+            <JailField form={form} setForm={setForm} label="Max retries" field="maxretry" type="number" />
+            <JailField form={form} setForm={setForm} label="Find time (s)" field="findtime" type="number" />
+            <JailField form={form} setForm={setForm} label="Ban time (s, -1=permanent)" field="bantime" type="number" />
+            <JailField form={form} setForm={setForm} label="Port" field="port" placeholder="http,https" />
           </div>
-          <F label="Log path" field="logpath" placeholder="/var/log/nginx/access.log" />
-          <F label="Comment" field="comment" placeholder="Optional note" />
+          <JailField form={form} setForm={setForm} label="Log path" field="logpath" placeholder="/var/log/nginx/access.log" />
+          <JailField form={form} setForm={setForm} label="Comment" field="comment" placeholder="Optional note" />
           <div className="flex gap-2">
             <button onClick={addJail} disabled={!form.name} className="btn-primary text-xs px-3 py-1.5">Create</button>
             <button onClick={() => setAdding(false)} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
@@ -213,7 +216,7 @@ function BansPanel() {
       <div className="flex items-center gap-2 justify-between">
         <p className="text-[12px] text-gray-400">{bans.length} active bans</p>
         <div className="flex gap-2">
-          <button onClick={load} disabled={loading} className="btn-ghost text-xs px-2 py-1">
+          <button aria-label="Refresh" onClick={load} disabled={loading} className="btn-ghost text-xs px-2 py-1">
             <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
           </button>
           <button onClick={() => setAdding(a => !a)} className="btn-primary text-xs flex items-center gap-1 px-3 py-1.5">
@@ -226,18 +229,18 @@ function BansPanel() {
         <div className="bg-panel-800 border border-red-700/30 rounded-xl p-4 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-[10px] text-gray-400">IP Address</label>
-              <input value={form.ip} onChange={e => setForm(f => ({ ...f, ip: e.target.value }))}
+              <label htmlFor="fail2ban-panel-ip-address" className="text-[10px] text-gray-400">IP Address</label>
+              <input id="fail2ban-panel-ip-address" value={form.ip} onChange={e => setForm(f => ({ ...f, ip: e.target.value }))}
                 placeholder="1.2.3.4" className="input w-full text-sm font-mono mt-0.5" />
             </div>
             <div>
-              <label className="text-[10px] text-gray-400">Ban time (s, -1=permanent)</label>
-              <input type="number" value={form.bantime} onChange={e => setForm(f => ({ ...f, bantime: +e.target.value }))}
+              <label htmlFor="fail2ban-panel-ban-time" className="text-[10px] text-gray-400">Ban time (s, -1=permanent)</label>
+              <input id="fail2ban-panel-ban-time" type="number" value={form.bantime} onChange={e => setForm(f => ({ ...f, bantime: +e.target.value }))}
                 className="input w-full text-sm mt-0.5" />
             </div>
             <div className="col-span-2">
-              <label className="text-[10px] text-gray-400">Reason (optional)</label>
-              <input value={form.reason} onChange={e => setForm(f => ({ ...f, reason: e.target.value }))}
+              <label htmlFor="fail2ban-panel-reason" className="text-[10px] text-gray-400">Reason (optional)</label>
+              <input id="fail2ban-panel-reason" value={form.reason} onChange={e => setForm(f => ({ ...f, reason: e.target.value }))}
                 placeholder="Manual ban — abuse" className="input w-full text-sm mt-0.5" />
             </div>
           </div>
@@ -320,7 +323,6 @@ function GeoBlockPanel() {
   };
 
   const blocked = rules.filter(r => r.blocked);
-  const allowed = rules.filter(r => !r.blocked);
 
   return (
     <div className="space-y-3">
@@ -329,7 +331,7 @@ function GeoBlockPanel() {
           {blocked.length} countries blocked (iptables ipset + Traefik double protection)
         </p>
         <div className="flex gap-2">
-          <button onClick={load} disabled={loading} className="btn-ghost text-xs px-2 py-1">
+          <button aria-label="Refresh" onClick={load} disabled={loading} className="btn-ghost text-xs px-2 py-1">
             <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
           </button>
           <button onClick={applyAll} disabled={applying || blocked.length === 0} className="btn-primary text-xs flex items-center gap-1.5 px-3 py-1.5">

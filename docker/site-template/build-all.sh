@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build webpanel/php-site images for all supported PHP versions.
-# Usage: ./build-all.sh [8.1|8.2|8.3|all]
+# Usage: ./build-all.sh [8.1|8.2|8.3|8.4|all]
 set -e
 VERSIONS="${1:-all}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -16,7 +16,7 @@ build_version() {
 }
 
 if [ "$VERSIONS" = "all" ]; then
-    for v in 8.1 8.2 8.3; do
+    for v in 8.1 8.2 8.3 8.4; do
         build_version "$v"
     done
 else

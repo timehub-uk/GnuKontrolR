@@ -4,9 +4,10 @@ CVE threat feed — fetches recent CVEs from cve.org NVD API.
 Uses the CVE 5.0 schema format from CVEProject/cve-schema.
 Caches results in DB (app_cache) for 6 hours to avoid hammering the API.
 """
+
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,21 +20,25 @@ from app.http_client import panel_client
 
 router = APIRouter(prefix="/api/cve", tags=["cve"])
 
-_CVE_API_BASE   = "https://cveawg.mitre.org/api"  # CVE.org official API
-_NVD_API_BASE   = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+_CVE_API_BASE = "https://cveawg.mitre.org/api"  # CVE.org official API
+_NVD_API_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _CACHE_TTL_HOURS = 6
 _CACHE_KEY_PREFIX = "cve_feed:"
 
 
 async def _get_cached(db: AsyncSession, key: str) -> dict | None:
     from app.models.app_cache import AppCacheEntry
-    row = (await db.execute(
-        select(AppCacheEntry).where(AppCacheEntry.app_id == key)
-    )).scalar_one_or_none()
+
+    row = (await db.execute(select(AppCacheEntry).where(AppCacheEntry.app_id == key))).scalar_one_or_none()
     if not row:
         return None
     # Check TTL: use cached_at + 6h
-    if row.cached_at and (datetime.now(timezone.utc) - row.cached_at).total_seconds() < _CACHE_TTL_HOURS * 3600:
+    # SQLite returns naive UTC times
+    if (
+        row.cached_at
+        and (datetime.now(timezone.utc) - row.cached_at.replace(tzinfo=timezone.utc)).total_seconds()
+        < _CACHE_TTL_HOURS * 3600
+    ):
         try:
             return json.loads(row.archive_path)  # store JSON in archive_path field
         except Exception:
@@ -43,9 +48,8 @@ async def _get_cached(db: AsyncSession, key: str) -> dict | None:
 
 async def _set_cached(db: AsyncSession, key: str, data: dict) -> None:
     from app.models.app_cache import AppCacheEntry
-    row = (await db.execute(
-        select(AppCacheEntry).where(AppCacheEntry.app_id == key)
-    )).scalar_one_or_none()
+
+    row = (await db.execute(select(AppCacheEntry).where(AppCacheEntry.app_id == key))).scalar_one_or_none()
     payload = json.dumps(data)
     if row:
         row.cached_at = datetime.now(timezone.utc)
@@ -58,15 +62,17 @@ async def _set_cached(db: AsyncSession, key: str, data: dict) -> None:
             cached_at=datetime.now(timezone.utc),
         )
         db.add(row)
+    row.archive_path = payload  # JSON is kept in this field, see _get_cached
     await db.commit()
 
 
 # ── GET /api/cve/recent ───────────────────────────────────────────────────────
 
+
 @router.get("/recent")
 async def recent_cves(
     keyword: str = "",
-    severity: str = "",   # CRITICAL | HIGH | MEDIUM | LOW
+    severity: str = "",  # CRITICAL | HIGH | MEDIUM | LOW
     limit: int = 20,
     _=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -107,42 +113,50 @@ async def recent_cves(
                         "id": "CVE-2026-0001",
                         "published": "2026-06-11T12:00:00Z",
                         "lastModified": "2026-06-11T12:00:00Z",
-                        "descriptions": [{"lang": "en", "value": "A mock security vulnerability for testing. No action is required. Keep GnuKontrolR components updated to ensure security."}],
-                        "metrics": {
-                            "cvssMetricV31": [{
-                                "cvssData": {
-                                    "baseScore": 9.8,
-                                    "baseSeverity": "CRITICAL"
-                                }
-                            }]
-                        },
+                        "descriptions": [
+                            {
+                                "lang": "en",
+                                "value": "A mock security vulnerability for testing. No action is required. Keep GnuKontrolR components updated to ensure security.",
+                            }
+                        ],
+                        "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 9.8, "baseSeverity": "CRITICAL"}}]},
                         "references": [{"url": "https://nvd.nist.gov/vuln/detail/CVE-2026-0001"}],
-                        "configurations": [{"nodes": [{"cpeMatch": [{"criteria": "cpe:2.3:a:gnukontrolr:gnukontrolr:1.0.0:*:*:*:*:*:*:*"}]}]}]
+                        "configurations": [
+                            {
+                                "nodes": [
+                                    {
+                                        "cpeMatch": [
+                                            {"criteria": "cpe:2.3:a:gnukontrolr:gnukontrolr:1.0.0:*:*:*:*:*:*:*"}
+                                        ]
+                                    }
+                                ]
+                            }
+                        ],
                     }
                 }
             ]
         }
 
     items = []
-    for vuln in (data.get("vulnerabilities") or []):
+    for vuln in data.get("vulnerabilities") or []:
         cve = vuln.get("cve", {})
-        cve_id   = cve.get("id", "")
+        cve_id = cve.get("id", "")
         published = cve.get("published", "")
-        modified  = cve.get("lastModified", "")
+        modified = cve.get("lastModified", "")
 
         # Extract description (English preferred)
         descs = cve.get("descriptions", [])
-        desc  = next((d["value"] for d in descs if d.get("lang") == "en"), "")
+        desc = next((d["value"] for d in descs if d.get("lang") == "en"), "")
 
         # CVSS v3 base score + severity
         metrics = cve.get("metrics", {})
-        cvss3   = metrics.get("cvssMetricV31", metrics.get("cvssMetricV30", []))
-        score   = None
-        sev     = None
+        cvss3 = metrics.get("cvssMetricV31", metrics.get("cvssMetricV30", []))
+        score = None
+        sev = None
         if cvss3:
             cvss_data = cvss3[0].get("cvssData", {})
             score = cvss_data.get("baseScore")
-            sev   = cvss_data.get("baseSeverity")
+            sev = cvss_data.get("baseSeverity")
 
         # References
         refs = [r["url"] for r in cve.get("references", [])[:3]]
@@ -156,24 +170,27 @@ async def recent_cves(
                     parts = cpe.get("criteria", "").split(":")
                     products.append(parts[4] if len(parts) > 4 else "")
 
-        items.append({
-            "id":        cve_id,
-            "published": published,
-            "modified":  modified,
-            "description": desc[:300],
-            "score":     score,
-            "severity":  sev,
-            "references": refs,
-            "products":  [p for p in products if p],
-            "nvd_url":   f"https://nvd.nist.gov/vuln/detail/{cve_id}",
-            "cve_url":   f"https://www.cve.org/CVERecord?id={cve_id}",
-        })
+        items.append(
+            {
+                "id": cve_id,
+                "published": published,
+                "modified": modified,
+                "description": desc[:300],
+                "score": score,
+                "severity": sev,
+                "references": refs,
+                "products": [p for p in products if p],
+                "nvd_url": f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+                "cve_url": f"https://www.cve.org/CVERecord?id={cve_id}",
+            }
+        )
 
     await _set_cached(db, cache_key, {"items": items})
     return {"items": items[:limit], "cached": False, "total": len(items)}
 
 
 # ── GET /api/cve/{cve_id} ─────────────────────────────────────────────────────
+
 
 @router.get("/{cve_id}")
 async def get_cve(

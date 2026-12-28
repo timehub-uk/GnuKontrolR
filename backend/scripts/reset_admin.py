@@ -4,6 +4,7 @@
 Usage (inside backend container):
     python scripts/reset_admin.py --username admin --password NewPass123!
 """
+
 import argparse
 import asyncio
 import sys
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import select
 
-from app.database import DATABASE_URL, Base
+from app.database import DATABASE_URL
 from app.models.user import User, Role
 from app.auth import hash_password
 

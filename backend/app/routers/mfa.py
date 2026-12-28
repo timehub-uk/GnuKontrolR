@@ -8,6 +8,7 @@ Endpoints:
   DELETE /api/mfa/devices/{id} — remove an MFA device
   POST /api/mfa/challenge   — generate a one-time challenge code for login
 """
+
 import base64
 import io
 import json
@@ -20,12 +21,18 @@ from typing import Optional
 import hashlib
 import pyotp
 import qrcode
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, hash_password, verify_password
+from app.auth import (
+    create_access_token,
+    create_refresh_token,
+    get_current_user,
+    hash_password_async,
+    set_tokens_in_cookies,
+)
 from app.database import get_db
 from app.models.mfa_device import MFADevice
 from app.models.user import User
@@ -36,7 +43,8 @@ router = APIRouter(prefix="/api/mfa", tags=["mfa"])
 
 # ── QR code generation with embedded logo ────────────────────────────────────
 
-def _make_qr_with_logo(data: str) -> "Image.Image":
+
+def _make_qr_with_logo(data: str):
     """Generate a QR code image with the GnuKontrolR logo centred on it."""
     from PIL import Image, ImageDraw
 
@@ -56,6 +64,7 @@ def _make_qr_with_logo(data: str) -> "Image.Image":
     logo = None
     try:
         import cairosvg
+
         logo_png = cairosvg.svg2png(url=logo_path)
         logo = Image.open(io.BytesIO(logo_png)).convert("RGBA")
     except ImportError:
@@ -72,7 +81,8 @@ def _make_qr_with_logo(data: str) -> "Image.Image":
         r = logo_size * 0.3
         draw.ellipse(
             [cx - r, cy - r, cx + r, cy + r],
-            outline="white", width=max(2, logo_size // 10),
+            outline="white",
+            width=max(2, logo_size // 10),
         )
     except Exception:
         logo = None
@@ -86,6 +96,7 @@ def _make_qr_with_logo(data: str) -> "Image.Image":
         bg_size = int(logo_size * 1.3)
         bg = Image.new("RGBA", (bg_size, bg_size), (255, 255, 255, 0))
         from PIL import ImageDraw as _ID
+
         _draw = _ID.Draw(bg)
         _draw.rounded_rectangle(
             [0, 0, bg_size, bg_size],
@@ -122,6 +133,7 @@ class VerifyRequest(BaseModel):
 class VerifyResponse(BaseModel):
     ok: bool
     recovery_codes: list[str] = []
+    access_token: str = ""
 
 
 class DeviceResponse(BaseModel):
@@ -175,6 +187,7 @@ async def enroll_mfa(
 @router.post("/verify")
 async def verify_mfa(
     body: VerifyRequest,
+    response: Response,
     current: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -185,8 +198,14 @@ async def verify_mfa(
     if device.is_active:
         raise HTTPException(400, "Device already activated")
 
-    totp = pyotp.TOTP(device.secret, digest=device.algorithm, digits=device.digits, interval=device.period)
-    if not totp.verify(body.code, valid_window=1):
+    # Some authenticator apps ignore the algorithm in the QR code and always use SHA1,
+    # as most do when the key is typed in. Remember the one this app uses.
+    for algorithm in dict.fromkeys((device.algorithm, "SHA1")):
+        totp = pyotp.TOTP(device.secret, digest=algorithm, digits=device.digits, interval=device.period)
+        if totp.verify(body.code, valid_window=1):
+            device.algorithm = algorithm
+            break
+    else:
         raise HTTPException(400, "Invalid verification code. Try a fresh code from your authenticator app.")
 
     device.is_active = True
@@ -198,13 +217,16 @@ async def verify_mfa(
     for _ in range(8):
         code = secrets.token_hex(8)
         raw_codes.append(code)
-        hashed_codes.append(hash_password(code))
+        hashed_codes.append(await hash_password_async(code))
 
     current.recovery_codes_hash = json.dumps(hashed_codes)
     current.mfa_enabled = True
     await db.commit()
 
-    return VerifyResponse(ok=True, recovery_codes=raw_codes)
+    # The caller has just proved possession of the device: continue as a verified session
+    access_token = create_access_token(current.id, current.role, mfa_verified=True)
+    set_tokens_in_cookies(response, access_token, create_refresh_token(current.id, mfa_verified=True))
+    return VerifyResponse(ok=True, recovery_codes=raw_codes, access_token=access_token)
 
 
 @router.get("/devices")
@@ -213,9 +235,7 @@ async def list_devices(
     db: AsyncSession = Depends(get_db),
 ):
     """List all MFA devices for the current user."""
-    result = await db.execute(
-        select(MFADevice).where(MFADevice.user_id == current.id)
-    )
+    result = await db.execute(select(MFADevice).where(MFADevice.user_id == current.id))
     devices = result.scalars().all()
     return [
         DeviceResponse(
@@ -271,8 +291,5 @@ async def mfa_challenge(
         raise HTTPException(404, "No active MFA devices found")
     return {
         "challenge": "totp",
-        "devices": [
-            {"id": d.id, "name": d.name, "type": "totp"}
-            for d in devices
-        ],
+        "devices": [{"id": d.id, "name": d.name, "type": "totp"} for d in devices],
     }

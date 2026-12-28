@@ -7,6 +7,7 @@ OpenCode reads AGENTS.md from its CWD (/etc/gnukontrolr/).
 
 All docker exec operations use the Docker HTTP API via docker-api-proxy.
 """
+
 import asyncio
 import logging
 
@@ -135,6 +136,7 @@ Focus on DEFENSIVE security only. Do NOT assist with offensive security techniqu
 
 
 # ── File operations ────────────────────────────────────────────────────────────
+
 
 async def write_agent_file(container: str, agent_id: str, domain: str) -> None:
     """Write a single agent instruction file into the container."""

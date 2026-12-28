@@ -49,14 +49,20 @@ MYSQL_ROOT_PASSWORD=<random>
 POSTGRES_PASSWORD=<random>
 SECRET_KEY=<random>
 PDNS_API_KEY=<random>
+ENCRYPTION_KEY=<random>
+ENCRYPTION_SALT=<random>
+USER_PASSWORD=<random>
+METRICS_TOKEN=<random>
 DOCKER_SOCK_GID=129
 ```
+
+Keep a copy of `ENCRYPTION_KEY` and `ENCRYPTION_SALT`. Encrypted data cannot be read without them.
 
 ## Post-Install
 
 After installation:
 
-1. Access the panel at `https://your-panel-domain:8443`
+1. Access the panel at `https://your-panel-domain`
 2. Log in with the admin credentials you created
 3. Go to **Domains** to add your first customer domain
 4. Go to **DNS** to configure DNS zones
@@ -79,6 +85,15 @@ After install, PowerDNS can be re-enabled by editing `docker-compose.yml` and re
 
 The Docker socket GID varies by system. The installer detects it automatically. If it changes later, update `DOCKER_SOCK_GID` in `.env`.
 
+### Mail Ports
+
+The mail ports listen on `127.0.0.1` until you open them.
+
+- IMAP and POP3: set `MAIL_BIND_ADDRESS=0.0.0.0` in `.env` and run `sudo bash setup.sh start`. Set up mail accounts and a certificate first, see `docker/dovecot/README.md`.
+- SMTP (25, 587): Postfix only sends mail for this server and its sites. It does not receive mail from the internet, so these ports stay local.
+
+Postfix accepts senders in `ALLOWED_SENDER_DOMAINS` only. Add each hosted domain that sends mail.
+
 ## Directory Layout
 
 ```
@@ -96,8 +111,8 @@ The Docker socket GID varies by system. The installer detects it automatically. 
 │   ├── src/
 │   │   ├── components/   # Reusable UI components
 │   │   ├── pages/        # Page views
-│   │   ├── services/     # API client
-│   │   └── stores/       # State management (Zustand)
+│   │   ├── context/      # Signed-in user
+│   │   └── utils/        # API client, live updates
 │   └── dist/             # Built frontend
 ├── docker/               # Docker configurations
 │   ├── traefik/          # Traefik dynamic config

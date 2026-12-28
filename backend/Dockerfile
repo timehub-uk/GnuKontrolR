@@ -1,6 +1,6 @@
 # ── GnuKontrolR Panel API ────────────────────────────────────────────────────
 # Multi-stage build:
-#   frontend-builder  — Node 20, builds React SPA → /frontend/dist
+#   frontend-builder  — Node 25, builds React SPA → /frontend/dist
 #   py-builder        — compiles Python wheels
 #   runtime           — slim image with both outputs baked in
 
@@ -11,8 +11,7 @@ WORKDIR /frontend
 COPY frontend/package*.json ./
 RUN npm ci --silent
 COPY frontend/ ./
-# Create the postbuild target so the cp doesn't fail inside the Docker build
-RUN mkdir -p /opt/gnukontrolr/frontend/dist && npm run build
+RUN npm run build
 
 # ── Stage 2: Python dependency builder ───────────────────────────────────────
 FROM python:3.14-slim-bookworm AS builder
@@ -46,9 +45,11 @@ RUN pip install --no-cache-dir --upgrade pip \
 # ── Non-root panel user ───────────────────────────────────────────────────────
 # panelapi runs the FastAPI process.
 # dkim group (GID 1001) shares the dkim_keys volume with the opendkim container.
-RUN groupadd -r panelapi \
+# UID and GID 999 own the folders that setup.sh creates on the server. -o because
+# the packages above may already use 999 for a group of their own.
+RUN groupadd -r -o -g 999 panelapi \
     && groupadd -r dkim -g 1001 \
-    && useradd -r -g panelapi -s /bin/bash -d /app -M panelapi \
+    && useradd -r -o -u 999 -g panelapi -s /bin/bash -d /app -M panelapi \
     && usermod -aG dkim panelapi
 
 # Allow panelapi to update /etc/hosts for local vdns resolution via a helper

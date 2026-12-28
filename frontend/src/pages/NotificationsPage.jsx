@@ -40,7 +40,7 @@ function DetailCard({ notif, onClose, onRead }) {
             <div className="text-[13px] font-semibold text-ink-primary leading-snug">{notif.title}</div>
             <div className="text-[11px] text-ink-muted mt-0.5">{ts}</div>
           </div>
-          <button
+          <button aria-label="Close"
             onClick={onClose}
             className="text-ink-faint hover:text-ink-primary transition-colors flex-shrink-0 p-0.5"
           >

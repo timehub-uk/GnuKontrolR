@@ -377,7 +377,7 @@ export default function ServicesPage() {
               <h2 className="text-lg font-bold text-ink-primary flex items-center gap-2">
                 <Package size={18} className="text-brand" /> Available Optional Services
               </h2>
-              <button onClick={() => setShowBrowse(false)}
+              <button aria-label="Close" onClick={() => setShowBrowse(false)}
                 className="flex items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink-primary hover:bg-panel-elevated transition-colors">
                 <X size={16} />
               </button>
@@ -450,7 +450,7 @@ export default function ServicesPage() {
               <h3 className="text-lg font-bold text-ink-primary flex items-center gap-2">
                 {catalogue[enablingKey]?.icon || '🧩'} Configure {catalogue[enablingKey]?.name || enablingKey}
               </h3>
-              <button onClick={() => { setEnablingKey(null); setConfigError(''); }}
+              <button aria-label="Close" onClick={() => { setEnablingKey(null); setConfigError(''); }}
                 className="flex items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:text-ink-primary hover:bg-panel-elevated transition-colors">
                 <X size={16} />
               </button>
@@ -469,12 +469,12 @@ export default function ServicesPage() {
             <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
               {configSchema.map(field => (
                 <div key={field.key}>
-                  <label className="block text-[13px] font-medium text-ink-primary mb-1">
+                  <label htmlFor={`config-${field.key}`} className="block text-[13px] font-medium text-ink-primary mb-1">
                     {field.label}
                     {field.required && <span className="text-bad-light ml-0.5">*</span>}
                   </label>
                   {field.type === 'password' ? (
-                    <input
+                    <input id={`config-${field.key}`}
                       type="password"
                       value={configForm[field.key] || ''}
                       onChange={e => updateConfigField(field.key, e.target.value)}
@@ -483,13 +483,14 @@ export default function ServicesPage() {
                     />
                   ) : field.type === 'number' ? (
                     <input
+                      id={`config-${field.key}`}
                       type="number"
                       value={configForm[field.key] ?? field.default ?? ''}
                       onChange={e => updateConfigField(field.key, parseInt(e.target.value) || field.default)}
                       className="w-full bg-panel-input border border-panel-border rounded-lg px-3 py-2 text-[13px] text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-brand/50"
                     />
                   ) : (
-                    <input
+                    <input id={`config-${field.key}`}
                       type="text"
                       value={configForm[field.key] ?? field.default ?? ''}
                       onChange={e => updateConfigField(field.key, e.target.value)}

@@ -17,43 +17,9 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
+          // Other libraries are split automatically, so a page only loads what it uses
           groups: [
-            {
-              name: 'vendor-react',
-              test: /node_modules\/(react|react-dom|react-router-dom)/,
-            },
-            {
-              name: 'vendor-recharts',
-              test: /node_modules\/recharts/,
-            },
-            {
-              name: 'vendor-xterm',
-              test: /node_modules\/xterm/,
-            },
-            {
-              name: 'vendor-lucide',
-              test: /node_modules\/lucide-react/,
-            },
-            {
-              name: 'vendor-codemirror',
-              test: /node_modules\/(@codemirror|@uiw\/react-codemirror|codemirror)/,
-            },
-            {
-              name: 'vendor-motion',
-              test: /node_modules\/framer-motion/,
-            },
-            {
-              name: 'vendor-tanstack',
-              test: /node_modules\/@tanstack/,
-            },
-            {
-              name: 'vendor-datefns',
-              test: /node_modules\/date-fns/,
-            },
-            {
-              name: 'vendor-others',
-              test: /node_modules/,
-            },
+            { name: 'vendor-react', test: /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\// },
           ],
         },
       },

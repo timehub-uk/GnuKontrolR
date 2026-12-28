@@ -2,7 +2,7 @@
  * EmailSecurityPanel — SBL/DNSBL blacklist management and email policy.
  * Admin endpoints require admin role; domain policy/events visible to owners.
  */
-import { useState, useEffect } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   Mail, ShieldCheck, ShieldAlert, Search, RefreshCw, Loader,
   CheckCircle, XCircle, Plus, Trash2, AlertTriangle, ToggleLeft, ToggleRight,
@@ -39,7 +39,7 @@ function IPCheckPanel() {
         Results are cached for 1 hour.
       </p>
       <div className="flex gap-2">
-        <input
+        <input aria-label="IP address (e.g. 192.168.1.1)"
           value={ip}
           onChange={e => setIp(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && check()}
@@ -176,7 +176,7 @@ function DnsblListPanel() {
           {lists.length} DNSBL/RBL services configured.
         </p>
         <div className="flex gap-2">
-          <button onClick={load} disabled={loading} className="btn-ghost text-xs flex items-center gap-1 px-2 py-1">
+          <button aria-label="Refresh" onClick={load} disabled={loading} className="btn-ghost text-xs flex items-center gap-1 px-2 py-1">
             <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
           </button>
           <button onClick={() => setAdding(a => !a)} className="btn-primary text-xs flex items-center gap-1 px-3 py-1">
@@ -188,11 +188,11 @@ function DnsblListPanel() {
       {adding && (
         <div className="bg-panel-800 border border-brand-700/30 rounded-xl p-4 space-y-2">
           <div className="grid grid-cols-2 gap-2">
-            <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+            <input aria-label="Name (e.g. Spamhaus ZEN)" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
               placeholder="Name (e.g. Spamhaus ZEN)" className="input text-sm col-span-1" />
-            <input value={form.zone} onChange={e => setForm(f => ({ ...f, zone: e.target.value }))}
+            <input aria-label="Zone (e.g. zen.spamhaus.org)" value={form.zone} onChange={e => setForm(f => ({ ...f, zone: e.target.value }))}
               placeholder="Zone (e.g. zen.spamhaus.org)" className="input text-sm font-mono col-span-1" />
-            <input value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+            <input aria-label="Description (optional)" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
               placeholder="Description (optional)" className="input text-sm col-span-2" />
           </div>
           <div className="flex gap-2">
@@ -270,20 +270,20 @@ function PolicyPanel({ domains }) {
     }
   };
 
-  const Toggle = ({ label, field }) => (
-    <label className="flex items-center justify-between cursor-pointer select-none py-1.5">
+  const toggle = (label, field) => (
+    <div className="flex items-center justify-between select-none py-1.5">
       <span className="text-[13px] text-gray-300">{label}</span>
-      <button onClick={() => update(field, !policy[field])}>
+      <button role="switch" aria-checked={!!policy?.[field]} aria-label={label} onClick={() => update(field, !policy[field])}>
         {policy?.[field]
           ? <ToggleRight size={20} className="text-green-400" />
           : <ToggleLeft  size={20} className="text-gray-500" />}
       </button>
-    </label>
+    </div>
   );
 
   return (
     <div className="space-y-3">
-      <select value={domain} onChange={e => setDomain(e.target.value)} className="input w-56 text-sm">
+      <select aria-label="Domain" value={domain} onChange={e => setDomain(e.target.value)} className="input w-56 text-sm">
         {domains.map(d => <option key={d} value={d}>{d}</option>)}
       </select>
 
@@ -291,7 +291,7 @@ function PolicyPanel({ domains }) {
 
       {policy && !loading && (
         <div className="bg-panel-800 border border-panel-600 rounded-xl p-4 space-y-2">
-          <Toggle label="DNSBL check (reject blacklisted senders)" field="dnsbl_check" />
+          {toggle("DNSBL check (reject blacklisted senders)", "dnsbl_check")}
           {policy.dnsbl_check && (
             <div className="flex items-center gap-2 pl-2 pb-1">
               <span className="text-[11px] text-gray-400">Action:</span>
@@ -310,13 +310,13 @@ function PolicyPanel({ domains }) {
               ))}
             </div>
           )}
-          <Toggle label="SPF check" field="spf_check" />
-          <Toggle label="DKIM check" field="dkim_check" />
-          <Toggle label="DMARC check" field="dmarc_check" />
-          <Toggle label="Greylisting (defer first-time senders)" field="greylist" />
+          {toggle("SPF check", "spf_check")}
+          {toggle("DKIM check", "dkim_check")}
+          {toggle("DMARC check", "dmarc_check")}
+          {toggle("Greylisting (defer first-time senders)", "greylist")}
           <div className="flex items-center gap-2 py-1">
             <span className="text-[13px] text-gray-300">Outbound rate limit (per hour):</span>
-            <input
+            <input aria-label="Outbound rate limit per hour"
               type="number"
               min={10} max={10000}
               value={policy.rate_limit_per_hour}
@@ -344,7 +344,7 @@ function EventsPanel({ domains }) {
   const [events,  setEvents]  = useState([]);
   const [loading, setLoading] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get('/api/email-security/events', {
@@ -354,9 +354,9 @@ function EventsPanel({ domains }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [domain]);
 
-  useEffect(() => { load(); }, [domain]);
+  useEffect(() => { load(); }, [load]);
 
   const ACTION_COLORS = {
     rejected: 'text-red-400 bg-red-900/15 border-red-800/30',
@@ -367,7 +367,7 @@ function EventsPanel({ domains }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <select value={domain} onChange={e => setDomain(e.target.value)} className="input w-48 text-sm">
+        <select aria-label="Domain" value={domain} onChange={e => setDomain(e.target.value)} className="input w-48 text-sm">
           <option value="">All domains</option>
           {domains.map(d => <option key={d} value={d}>{d}</option>)}
         </select>

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import ErrorBoundary from './components/ErrorBoundary';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -6,41 +7,42 @@ import { Toaster } from 'sonner';
 import { queryClient } from './utils/queryClient';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
-import CookieConsentBanner from './components/CookieConsentBanner';
 import LoginPage            from './pages/LoginPage';
-import Dashboard            from './pages/Dashboard';
-import DomainsPage          from './pages/DomainsPage';
-import UsersPage            from './pages/UsersPage';
-import DockerPage           from './pages/DockerPage';
-import ServicesPage         from './pages/ServicesPage';
-import MarketplacePage      from './pages/MarketplacePage';
-import DnsPage              from './pages/DnsPage';
-import FilesPage            from './pages/FilesPage';
-import DatabasesPage        from './pages/DatabasesPage';
-import EmailPage            from './pages/EmailPage';
-import SslPage              from './pages/SslPage';
-import LogsPage             from './pages/LogsPage';
-import BackupsPage          from './pages/BackupsPage';
-import TerminalPage         from './pages/TerminalPage';
-import SettingsPage         from './pages/SettingsPage';
-import AdminContentPage   from './pages/AdminContentPage';
-import ActivityLogPage    from './pages/ActivityLogPage';
-import SecurityPage       from './pages/SecurityPage';
-import MenuPage           from './pages/MenuPage';
-import AiAdminPage        from './pages/AiAdminPage';
-import InternalToolsPage  from './pages/InternalToolsPage';
-import DiagnosticPage     from './pages/DiagnosticPage';
-import NotificationsPage  from './pages/NotificationsPage';
-import NetworkingPage     from './pages/NetworkingPage';
-import AiContainersPage   from './pages/AiContainersPage';
-import CronsPage          from './pages/CronsPage';
-import PlansPage          from './pages/PlansPage';
-import MfaSetupPage       from './pages/MfaSetupPage';
-import PrivacyPolicyPage  from './pages/Privacy/PrivacyPolicyPage';
-import TermsOfServicePage from './pages/Privacy/TermsOfServicePage';
-import CookieConsentPage  from './pages/Privacy/CookieConsentPage';
-import DataExportPage     from './pages/Privacy/DataExportPage';
-import DataSubjectRequestPage from './pages/Privacy/DataSubjectRequestPage';
+
+// Each page is its own download, fetched when it is first opened
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const DomainsPage = lazy(() => import('./pages/DomainsPage'));
+const UsersPage = lazy(() => import('./pages/UsersPage'));
+const DockerPage = lazy(() => import('./pages/DockerPage'));
+const ServicesPage = lazy(() => import('./pages/ServicesPage'));
+const MarketplacePage = lazy(() => import('./pages/MarketplacePage'));
+const DnsPage = lazy(() => import('./pages/DnsPage'));
+const FilesPage = lazy(() => import('./pages/FilesPage'));
+const DatabasesPage = lazy(() => import('./pages/DatabasesPage'));
+const EmailPage = lazy(() => import('./pages/EmailPage'));
+const SslPage = lazy(() => import('./pages/SslPage'));
+const LogsPage = lazy(() => import('./pages/LogsPage'));
+const BackupsPage = lazy(() => import('./pages/BackupsPage'));
+const TerminalPage = lazy(() => import('./pages/TerminalPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const AdminContentPage = lazy(() => import('./pages/AdminContentPage'));
+const ActivityLogPage = lazy(() => import('./pages/ActivityLogPage'));
+const SecurityPage = lazy(() => import('./pages/SecurityPage'));
+const MenuPage = lazy(() => import('./pages/MenuPage'));
+const AiAdminPage = lazy(() => import('./pages/AiAdminPage'));
+const InternalToolsPage = lazy(() => import('./pages/InternalToolsPage'));
+const DiagnosticPage = lazy(() => import('./pages/DiagnosticPage'));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
+const NetworkingPage = lazy(() => import('./pages/NetworkingPage'));
+const AiContainersPage = lazy(() => import('./pages/AiContainersPage'));
+const CronsPage = lazy(() => import('./pages/CronsPage'));
+const PlansPage = lazy(() => import('./pages/PlansPage'));
+const MfaSetupPage = lazy(() => import('./pages/MfaSetupPage'));
+const PrivacyPolicyPage = lazy(() => import('./pages/Privacy/PrivacyPolicyPage'));
+const TermsOfServicePage = lazy(() => import('./pages/Privacy/TermsOfServicePage'));
+const CookieConsentPage = lazy(() => import('./pages/Privacy/CookieConsentPage'));
+const DataExportPage = lazy(() => import('./pages/Privacy/DataExportPage'));
+const DataSubjectRequestPage = lazy(() => import('./pages/Privacy/DataSubjectRequestPage'));
 
 const pageTransition = {
   initial:    { opacity: 0 },
@@ -49,10 +51,20 @@ const pageTransition = {
   transition: { duration: 0.05, ease: 'easeOut' },
 };
 
+function Spinner({ className }) {
+  return (
+    <div className={`flex items-center justify-center ${className}`} role="status" aria-label="Loading">
+      <div className="w-8 h-8 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+}
+
 function Pg({ children }) {
   return (
     <motion.div {...pageTransition} className="h-full">
-      <ErrorBoundary>{children}</ErrorBoundary>
+      <ErrorBoundary>
+        <Suspense fallback={<Spinner className="h-64" />}>{children}</Suspense>
+      </ErrorBoundary>
     </motion.div>
   );
 }
@@ -102,11 +114,7 @@ function AnimatedRoutes() {
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
-  if (loading) return (
-    <div className="flex items-center justify-center min-h-screen">
-      <div className="w-8 h-8 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-    </div>
-  );
+  if (loading) return <Spinner className="min-h-screen" />;
   return user ? children : <Navigate to="/login" replace />;
 }
 

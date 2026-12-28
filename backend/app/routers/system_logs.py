@@ -1,5 +1,5 @@
 """System Logs router — streams logs from named Docker containers."""
-import asyncio
+
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
@@ -12,13 +12,13 @@ log = logging.getLogger("webpanel.system_logs")
 
 # Map source ID → Docker container name
 SOURCES = {
-    "panel":     "webpanel_api",
-    "postgres":  "webpanel_postgres",
-    "redis":     "webpanel_redis",
-    "mysql":     "webpanel_mysql",
-    "traefik":   "webpanel_traefik",
-    "postfix":   "webpanel_postfix",
-    "dovecot":   "webpanel_dovecot",
+    "panel": "webpanel_api",
+    "postgres": "webpanel_postgres",
+    "redis": "webpanel_redis",
+    "mysql": "webpanel_mysql",
+    "traefik": "webpanel_traefik",
+    "postfix": "webpanel_postfix",
+    "dovecot": "webpanel_dovecot",
 }
 
 
@@ -29,9 +29,9 @@ async def _docker_logs(container: str, tail: int = 200, search: str = "") -> lis
         lines = raw.splitlines()
         if search:
             lsearch = search.lower()
-            lines = [l for l in lines if lsearch in l.lower()]
+            lines = [line for line in lines if lsearch in line.lower()]
         return lines
-    except Exception as e:
+    except Exception:
         log.exception("Error fetching docker logs for %s", container)
         return ["[error] Internal server error retrieving logs"]
 

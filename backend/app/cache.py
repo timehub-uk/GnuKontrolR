@@ -3,6 +3,7 @@ Redis cache layer.
 Provides a simple async get/set/delete/invalidate API.
 Falls back gracefully if Redis is unavailable (no-op cache).
 """
+
 import json
 import os
 import logging
@@ -13,6 +14,7 @@ log = logging.getLogger("webpanel.cache")
 
 try:
     import redis.asyncio as aioredis
+
     _REDIS_AVAILABLE = True
 except ImportError:
     _REDIS_AVAILABLE = False
@@ -91,6 +93,7 @@ def cached(prefix: str, ttl: int = DEFAULT_TTL):
         async def get_stats():
             ...
     """
+
     def decorator(fn: Callable):
         @wraps(fn)
         async def wrapper(*args, **kwargs):
@@ -101,5 +104,7 @@ def cached(prefix: str, ttl: int = DEFAULT_TTL):
             result = await fn(*args, **kwargs)
             await cache_set(key, result, ttl)
             return result
+
         return wrapper
+
     return decorator

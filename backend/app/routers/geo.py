@@ -10,6 +10,7 @@ Public (authenticated) endpoints:
   GET  /api/geo/flag/{cc}        — serve flag blob (SVG)
   GET  /api/geo/cidrs/{cc}       — return CIDR list for a country
 """
+
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -58,6 +59,7 @@ async def _fetch_cidrs(cc: str, client: httpx.AsyncClient) -> Optional[str]:
 
 # ── Admin: sync all countries ─────────────────────────────────────────────────
 
+
 @router.post("/sync-countries", dependencies=[Depends(require_admin)])
 async def sync_countries(
     refresh_cidrs: bool = True,
@@ -73,7 +75,7 @@ async def sync_countries(
     async def fetch_one(entry: dict, client: httpx.AsyncClient) -> dict:
         cc = entry["code"]
         async with sem:
-            flag  = await _fetch_flag(cc, client)
+            flag = await _fetch_flag(cc, client)
             cidrs = await _fetch_cidrs(cc, client) if refresh_cidrs else None
         return {"cc": cc, "name": entry["name"], "flag": flag, "cidrs": cidrs}
 
@@ -82,25 +84,27 @@ async def sync_countries(
 
     updated = 0
     for r in results:
-        existing = (await db.execute(
-            select(CountryData).where(CountryData.country_code == r["cc"])
-        )).scalar_one_or_none()
+        existing = (
+            await db.execute(select(CountryData).where(CountryData.country_code == r["cc"]))
+        ).scalar_one_or_none()
 
         if existing:
             if r["flag"]:
                 existing.flag_svg = r["flag"]
             if r["cidrs"] is not None:
-                existing.cidrs    = r["cidrs"]
+                existing.cidrs = r["cidrs"]
                 existing.cidrs_at = datetime.now(timezone.utc)
             existing.updated_at = datetime.now(timezone.utc)
         else:
-            db.add(CountryData(
-                country_code = r["cc"],
-                country_name = r["name"],
-                flag_svg     = r["flag"],
-                cidrs        = r["cidrs"],
-                cidrs_at     = datetime.now(timezone.utc) if r["cidrs"] else None,
-            ))
+            db.add(
+                CountryData(
+                    country_code=r["cc"],
+                    country_name=r["name"],
+                    flag_svg=r["flag"],
+                    cidrs=r["cidrs"],
+                    cidrs_at=datetime.now(timezone.utc) if r["cidrs"] else None,
+                )
+            )
         updated += 1
 
     await db.commit()
@@ -108,6 +112,7 @@ async def sync_countries(
 
 
 # ── Admin: refresh CIDRs for one or all countries ────────────────────────────
+
 
 @router.post("/refresh-cidrs", dependencies=[Depends(require_admin)])
 async def refresh_cidrs(
@@ -128,20 +133,21 @@ async def refresh_cidrs(
             cidrs = await _fetch_cidrs(cc, client)
         if cidrs is None:
             return
-        row = (await db.execute(
-            select(CountryData).where(CountryData.country_code == cc)
-        )).scalar_one_or_none()
+        row = (await db.execute(select(CountryData).where(CountryData.country_code == cc))).scalar_one_or_none()
         if row:
-            row.cidrs    = cidrs
+            row.cidrs = cidrs
             row.cidrs_at = datetime.now(timezone.utc)
         else:
             from app.routers.ip_rules import _COUNTRY_MAP
-            db.add(CountryData(
-                country_code = cc,
-                country_name = _COUNTRY_MAP.get(cc, cc),
-                cidrs        = cidrs,
-                cidrs_at     = datetime.now(timezone.utc),
-            ))
+
+            db.add(
+                CountryData(
+                    country_code=cc,
+                    country_name=_COUNTRY_MAP.get(cc, cc),
+                    cidrs=cidrs,
+                    cidrs_at=datetime.now(timezone.utc),
+                )
+            )
 
     async with httpx.AsyncClient() as client:
         await asyncio.gather(*[refresh_one(cc, client) for cc in codes])
@@ -152,6 +158,7 @@ async def refresh_cidrs(
 
 # ── Authenticated: list countries with flag URLs ──────────────────────────────
 
+
 @router.get("/countries")
 async def list_countries(
     _: User = Depends(get_current_user),
@@ -159,18 +166,17 @@ async def list_countries(
 ):
     """Return all countries with flag URL and whether CIDRs are cached."""
     result = await db.execute(select(CountryData).order_by(CountryData.country_name))
-    rows   = result.scalars().all()
+    rows = result.scalars().all()
 
     if not rows:
         # DB not yet synced — return static list without flags
-        return [{"code": c["code"], "name": c["name"], "flag_url": None, "has_cidrs": False}
-                for c in COUNTRIES]
+        return [{"code": c["code"], "name": c["name"], "flag_url": None, "has_cidrs": False} for c in COUNTRIES]
 
     return [
         {
-            "code":      r.country_code,
-            "name":      r.country_name,
-            "flag_url":  f"/api/geo/flag/{r.country_code.lower()}",
+            "code": r.country_code,
+            "name": r.country_name,
+            "flag_url": f"/api/geo/flag/{r.country_code.lower()}",
             "has_cidrs": bool(r.cidrs),
         }
         for r in rows
@@ -179,6 +185,7 @@ async def list_countries(
 
 # ── Authenticated: serve flag blob ────────────────────────────────────────────
 
+
 @router.get("/flag/{cc}")
 async def get_flag(
     cc: str,
@@ -186,9 +193,7 @@ async def get_flag(
     db: AsyncSession = Depends(get_db),
 ):
     cc = cc.upper().split(".")[0]  # strip any extension
-    result = await db.execute(
-        select(CountryData).where(CountryData.country_code == cc)
-    )
+    result = await db.execute(select(CountryData).where(CountryData.country_code == cc))
     row = result.scalar_one_or_none()
     if not row or not row.flag_svg:
         raise HTTPException(404, "Flag not found — run /api/geo/sync-countries first")
@@ -201,6 +206,7 @@ async def get_flag(
 
 # ── Authenticated: get CIDRs for a country ────────────────────────────────────
 
+
 @router.get("/cidrs/{cc}")
 async def get_cidrs(
     cc: str,
@@ -208,14 +214,12 @@ async def get_cidrs(
     db: AsyncSession = Depends(get_db),
 ):
     cc = cc.upper()
-    result = await db.execute(
-        select(CountryData).where(CountryData.country_code == cc)
-    )
+    result = await db.execute(select(CountryData).where(CountryData.country_code == cc))
     row = result.scalar_one_or_none()
     if not row or not row.cidrs:
         return {"country_code": cc, "cidrs": [], "cached_at": None}
     return {
         "country_code": cc,
-        "cidrs":        [c for c in row.cidrs.splitlines() if c.strip()],
-        "cached_at":    row.cidrs_at,
+        "cidrs": [c for c in row.cidrs.splitlines() if c.strip()],
+        "cached_at": row.cidrs_at,
     }

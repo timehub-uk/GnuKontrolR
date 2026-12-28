@@ -29,6 +29,13 @@ networks:
     ipam:
       config:
         - subnet: 172.31.0.0/16
+  docker_api_ro_net:   # Traefik's read-only view of Docker
+    name: docker_api_ro_net
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.0.0/16
 
 volumes:
   traefik_certs:
@@ -38,7 +45,6 @@ volumes:
   dovecot_data:
   redis_data:
   postgres_data:
-  webpanel_sites:   # /var/webpanel/sites — customer public_html
   webpanel_db:      # panel SQLite DB
   webpanel_services: # secondary services installations
   prometheus_data:
@@ -48,10 +54,9 @@ volumes:
 services:
 
   # ── Docker API proxy ───────────────────────────────────────────────────────
-  # nginx proxy in front of /var/run/docker.sock that rewrites legacy API
-  # version paths (e.g. /v1.24/) to /v1.47/ so Traefik v3's Go Docker SDK
-  # (which negotiates starting at v1.24) works with Docker Engine 29+ whose
-  # minimum supported API is 1.40.
+  # nginx in front of /var/run/docker.sock. It lets through only the calls the panel
+  # needs (port 2375, docker_api_net) and gives Traefik a read-only view (port 2376).
+  # It also rewrites API versions that current Docker releases refuse.
   docker-api-proxy:
     image: nginx:alpine
     container_name: webpanel_docker_api_proxy
@@ -60,28 +65,24 @@ services:
     cpus: "0.25"
     cap_drop:
       - ALL
-    cap_add:
-      - NET_BIND_SERVICE
-      - CHOWN
-      - SETGID
-      - SETUID
-    group_add:
-      - "${DOCKER_SOCK_GID:-129}"   # docker group GID so nginx user can read docker.sock
+    # nginx user with the group that owns docker.sock. Started as root, nginx would
+    # drop that group when it switches to its own user.
+    user: "101:${DOCKER_SOCK_GID:-129}"
     networks:
       - docker_api_net
+      - docker_api_ro_net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./docker/docker-api-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=64M
-      - /var/run:noexec,nosuid,size=16M
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
-    # No external port exposure — internal to docker_api_net only
+    # Never publish these ports
 
   # ── Traefik ────────────────────────────────────────────────────────────────
   traefik:
@@ -102,15 +103,20 @@ services:
       - 1.1.1.1
     networks:
       - webpanel_net
-      - docker_api_net
+      - docker_api_ro_net
     ports:
       - "80:80"
+      - "443:443"
+      # Postfix only sends mail and trusts everything on the Docker network, Traefik
+      # included. Publishing 25 or 587 would let anyone send mail through this server.
       - "127.0.0.1:25:25"
       - "127.0.0.1:587:587"
-      - "127.0.0.1:143:143"
-      - "127.0.0.1:993:993"
-      - "127.0.0.1:110:110"
-      - "127.0.0.1:995:995"
+      # Dovecot accepts one shared password (USER_PASSWORD) for every mailbox. Set
+      # MAIL_BIND_ADDRESS=0.0.0.0 only after giving it real accounts.
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:143:143"
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:993:993"
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:110:110"
+      - "${MAIL_BIND_ADDRESS:-127.0.0.1}:995:995"
     volumes:
       - traefik_certs:/certs
       - ./docker/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
@@ -122,21 +128,24 @@ services:
       - traefik.http.routers.traefik-dash.tls=true
       - traefik.http.routers.traefik-dash.tls.certresolver=le
       - traefik.http.routers.traefik-dash.entrypoints=websecure
-      - traefik.http.routers.traefik-dash.middlewares=dashboard-auth@file
+      - traefik.http.routers.traefik-dash.middlewares=dashboard-ip@file,dashboard-auth
+      # Without a login in .env nobody can sign in
+      - traefik.http.middlewares.dashboard-auth.basicauth.users=${TRAEFIK_DASHBOARD_USERS:-admin:disabled}
     environment:
       - TZ=${TZ:-UTC}
       - ACME_EMAIL=${ACME_EMAIL}
-      # Traefik native env var — overrides the static config value for ACME email.
-      # This allows updating ACME_EMAIL in .env + docker compose up -d without
-      # editing traefik.yml directly.
-      - TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_EMAIL=${ACME_EMAIL}
+    # Traefik ignores environment settings when it has a config file, so the ACME
+    # address is put into a copy of the file.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - sed "s|__ACME_EMAIL__|$$ACME_EMAIL|" /etc/traefik/traefik.yml > /tmp/traefik.yml && exec traefik --configFile=/tmp/traefik.yml
     depends_on:
       - docker-api-proxy
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=64M
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/api/v1/servers/localhost || exit 1"]
+      test: ["CMD-SHELL", "traefik healthcheck --configFile=/tmp/traefik.yml"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -241,7 +250,10 @@ services:
     cap_drop:
       - ALL
     cap_add:
+      # The image needs DAC_READ_SEARCH and FOWNER to start again on existing data
       - CHOWN
+      - DAC_READ_SEARCH
+      - FOWNER
       - SETGID
       - SETUID
     networks:
@@ -298,8 +310,11 @@ services:
       - NET_BIND_SERVICE
       - CHOWN
       - DAC_OVERRIDE
+      - FOWNER
+      - KILL
       - SETGID
       - SETUID
+      - SYS_CHROOT
     # Postfix needs writable rootfs for its entrypoint scripts and mail spool
     networks:
       - webpanel_net
@@ -341,49 +356,48 @@ services:
     cap_drop:
       - ALL
     cap_add:
-      - NET_BIND_SERVICE
-      - CHOWN
-      - SETGID
-      - SETUID
+      - SYS_CHROOT   # the login programs in the image refuse to start without it
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=64M
-      - /var/run/dovecot:noexec,nosuid,size=16M
+      - /run/dovecot:nosuid,size=16M,uid=1000,gid=1000
     healthcheck:
-      test: ["CMD-SHELL", "timeout 3 bash -c 'echo > /dev/tcp/localhost/143' || exit 1"]
+      test: ["CMD", "nc", "-z", "127.0.0.1", "31143"]   # the image has no shell
       interval: 15s
       timeout: 5s
       retries: 3
     networks:
       - webpanel_net
     volumes:
-      - dovecot_data:/var/mail
+      - dovecot_data:/srv/vmail
+      - ./docker/dovecot/panel.conf:/etc/dovecot/conf.d/panel.conf:ro
     environment:
-      - USER_PASSWORD=${USER_PASSWORD:-admin}
+      - USER_PASSWORD=${USER_PASSWORD:?Run "sudo bash setup.sh repair" to create it}
     labels:
       - traefik.enable=true
       - traefik.tcp.routers.imap.rule=HostSNI(`*`)
       - traefik.tcp.routers.imap.entrypoints=imap
       - traefik.tcp.routers.imap.service=imap
-      - traefik.tcp.services.imap.loadbalancer.server.port=143
+      - traefik.tcp.services.imap.loadbalancer.server.port=31143
       - traefik.tcp.routers.imaps.rule=HostSNI(`*`)
       - traefik.tcp.routers.imaps.entrypoints=imaps
       - traefik.tcp.routers.imaps.service=imaps
-      - traefik.tcp.services.imaps.loadbalancer.server.port=993
+      - traefik.tcp.services.imaps.loadbalancer.server.port=31993
       - traefik.tcp.routers.pop3.rule=HostSNI(`*`)
       - traefik.tcp.routers.pop3.entrypoints=pop3
       - traefik.tcp.routers.pop3.service=pop3
-      - traefik.tcp.services.pop3.loadbalancer.server.port=110
+      - traefik.tcp.services.pop3.loadbalancer.server.port=31110
       - traefik.tcp.routers.pop3s.rule=HostSNI(`*`)
       - traefik.tcp.routers.pop3s.entrypoints=pop3s
       - traefik.tcp.routers.pop3s.service=pop3s
-      - traefik.tcp.services.pop3s.loadbalancer.server.port=995
+      - traefik.tcp.services.pop3s.loadbalancer.server.port=31995
 
   # ── WebPanel API ───────────────────────────────────────────────────────────
   webpanel:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    image: gnukontrolr-webpanel
     container_name: webpanel_api
     restart: unless-stopped
     mem_limit: 1g
@@ -408,10 +422,9 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - webpanel_sites:/var/webpanel/sites           # customer files
+      - /var/webpanel/sites:/var/webpanel/sites      # customer files, shared with the site containers
       - webpanel_db:/app/data                        # SQLite DB
       - webpanel_services:/var/webpanel/services     # secondary services installations
-      - ./frontend/dist:/app/frontend/dist:ro        # built React SPA
       - dkim_keys:/etc/opendkim/keys                 # write DKIM private keys + tables
       - /var/webpanel/panel_ssh:/var/webpanel/panel_ssh  # panel SSH keypair for container access
       - /var/webpanel/app-cache:/var/webpanel/app-cache  # marketplace app cache
@@ -445,6 +458,13 @@ services:
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-changeme_mysql_root}
       - LOCALDNS_HOSTS_FILE=/var/webpanel/localdns/panel.hosts
       - TRAEFIK_DYNAMIC_DIR=/app/traefik_dynamic
+      - PANEL_ORIGIN=${PANEL_ORIGIN:-https://${PANEL_DOMAIN}}
+      - ACME_EMAIL=${ACME_EMAIL:-}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme_postgres}
+      - METRICS_TOKEN=${METRICS_TOKEN:-}
+      - MFA_REQUIRED_ROLES=${MFA_REQUIRED_ROLES:-superadmin,admin}
+      - SITE_UPLOAD_SCAN=${SITE_UPLOAD_SCAN:-required}   # advisory: keep uploads the virus scanner could not check
+      - HOST_INSTALL_DIR=${HOST_INSTALL_DIR:-${PWD}}
     depends_on:
       mysql:
         condition: service_healthy
@@ -485,10 +505,15 @@ services:
     volumes:
       - prometheus_data:/prometheus
       - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    environment:
+      - METRICS_TOKEN=${METRICS_TOKEN:-}
+    entrypoint: ["/bin/sh", "-c"]
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=30d
+      - |
+        umask 077
+        printf %s "$$METRICS_TOKEN" > /tmp/metrics_token
+        exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=30d
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=256M
@@ -522,7 +547,7 @@ services:
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-changeme_grafana}
-      - GF_SERVER_ROOT_URL=%(protocol)s://%(domain)s/grafana/
+      - GF_SERVER_ROOT_URL=https://${PANEL_DOMAIN}/grafana/
       - GF_SERVER_SERVE_FROM_SUB_PATH=true
       - GF_AUTH_ANONYMOUS_ENABLED=false
       - GF_ANALYTICS_REPORTING_ENABLED=false
@@ -600,9 +625,10 @@ services:
       - SYS_PTRACE
 
   # ── Local DNS (dnsmasq) ────────────────────────────────────────────────────
-  # Resolves all panel domains → SERVER_IP so the host (and any machine
-  # pointing at it) can access customer sites without real public DNS.
-  # Port 5353 on the host (port 53 is taken by PowerDNS).
+  # Resolves all panel domains → SERVER_IP so this server can open customer sites
+  # without real public DNS. Port 5335 on the host (port 53 is taken by PowerDNS).
+  # It forwards other names to public resolvers, so it listens on localhost only. Set
+  # LOCALDNS_BIND_ADDRESS to a private address to use it from other machines.
   # The panel API writes /var/webpanel/localdns/panel.hosts and sends
   # SIGHUP to reload dnsmasq whenever a domain is created / updated / deleted.
   localdns:
@@ -623,8 +649,8 @@ services:
     networks:
       - webpanel_net
     ports:
-      - "5335:5300/udp"
-      - "5335:5300/tcp"
+      - "${LOCALDNS_BIND_ADDRESS:-127.0.0.1}:5335:5300/udp"
+      - "${LOCALDNS_BIND_ADDRESS:-127.0.0.1}:5335:5300/tcp"
     volumes:
       - /var/webpanel/localdns:/etc/localdns
     environment:

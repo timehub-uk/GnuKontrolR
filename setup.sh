@@ -15,6 +15,9 @@
 #   restore     Restore from a backup
 #   reset-pass  Reset admin password
 #   add-user    Add a panel user
+#   rotate-secrets  Replace the signing key and the database and Redis passwords
+#   repair      Fix permissions, settings and database users
+#   test        Check a running installation
 #   uninstall   Remove GnuKontrolR (data preserved)
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
@@ -53,6 +56,13 @@ CMD="${1:-help}"
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
 dc() { docker compose "$@"; }
+
+is_running() { [[ -n "$(dc ps --status running -q "$1" 2>/dev/null)" ]]; }
+
+# Run SQL from stdin as the MySQL root user. The password goes in by environment.
+mysql_run() {
+  MYSQL_PWD="$(env_get MYSQL_ROOT_PASSWORD)" dc exec -T -e MYSQL_PWD mysql mysql -u root
+}
 
 # ── Port availability check ──────────────────────────────────────────────────
 # Returns 0 if port is free on all interfaces, 1 if in use.
@@ -136,6 +146,66 @@ require_env() {
   [[ -f .env ]] || die ".env not found. Run: bash setup.sh install"
 }
 
+# Read one value from .env (empty when missing)
+env_get() {
+  sed -n "s/^$1=//p" "${2:-.env}" | tail -1 | sed "s/^'\\(.*\\)'\$/\\1/"
+}
+
+# Set one value in .env, replacing the line if it exists
+env_set() {
+  local key="$1" value="$2" tmp
+  tmp=$(mktemp .env.XXXXXX)
+  grep -v "^${key}=" .env > "$tmp" || true
+  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" .env
+}
+
+env_default() {
+  [[ -n "$(env_get "$1")" ]] || { env_set "$1" "$2"; info "Added $1 to .env"; }
+}
+
+# Add settings that older versions of this script did not write.
+ensure_env() {
+  local secret pass
+  secret=$(env_get SECRET_KEY)
+  [[ -n "$secret" ]] || die "SECRET_KEY is missing from .env"
+  # Panels without these settings derived both from SECRET_KEY. Keep that value, or
+  # the data they encrypted cannot be read any more.
+  env_default ENCRYPTION_KEY  "$secret"
+  env_default ENCRYPTION_SALT "$(env_get ENCRYPTION_KEY)"
+  env_default ENVIRONMENT     production
+  env_default PANEL_ORIGIN    "https://$(env_get PANEL_DOMAIN)"
+  env_default METRICS_TOKEN   "$(gen_secret)"
+  env_default USER_PASSWORD   "$(gen_secret | cut -c1-32)"
+  if [[ -z "$(env_get TRAEFIK_DASHBOARD_USERS)" ]]; then
+    pass=$(gen_secret | cut -c1-24)
+    env_set TRAEFIK_DASHBOARD_PASSWORD "$pass"
+    env_set TRAEFIK_DASHBOARD_USERS "'admin:$(openssl passwd -apr1 "$pass")'"
+    info "Added a Traefik dashboard login to .env"
+  fi
+  env_set DOCKER_SOCK_GID "$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 984)"
+}
+
+sync_pdns_key() {
+  local key
+  key=$(env_get PDNS_API_KEY)
+  if [[ -n "$key" && -f docker/powerdns/pdns.conf ]]; then
+    sed -i "s|^api-key=.*|api-key=${key}|" docker/powerdns/pdns.conf
+    ok "pdns.conf api-key synced"
+  fi
+}
+
+build_site_images() {
+  local ver
+  for ver in 8.1 8.2 8.3 8.4; do
+    spin "Building webpanel/php-site:${ver}" \
+      docker build --build-arg PHP_VERSION="${ver}" \
+        -t "webpanel/php-site:${ver}" docker/site-template/ --quiet \
+      || warn "webpanel/php-site:${ver} failed — skipping"
+  done
+}
+
 gen_secret() {
   openssl rand -hex 48 2>/dev/null || tr -dc 'a-f0-9' </dev/urandom | head -c 96
 }
@@ -169,7 +239,7 @@ spin() {
 wait_healthy() {
   local name="$1" timeout="${2:-120}" elapsed=0
   info "Waiting for $name to be healthy..."
-  while ! docker inspect --format='{{.State.Health.Status}}' "$name" 2>/dev/null | grep -q "healthy"; do
+  while ! docker inspect --format='{{.State.Health.Status}}' "$name" 2>/dev/null | grep -qx healthy; do
     sleep 3; elapsed=$((elapsed+3))
     [[ $elapsed -lt $timeout ]] || { warn "$name did not become healthy in ${timeout}s"; return 1; }
   done
@@ -194,7 +264,7 @@ cmd_install() {
   echo -e "  ${DIM}Step 8${NC}  Start services & create admin account"
   echo -e "${DIM}  ──────────────────────────────────────────────────────────${NC}\n"
 
-  step "Step 1 / 7 — System packages & Docker Engine"
+  step "Step 1 / 8 — System packages & Docker Engine"
 
   # Detect package manager
   if command -v apt-get &>/dev/null; then
@@ -202,20 +272,24 @@ cmd_install() {
     apt-get update -qq
     info "Installing base dependencies..."
     apt-get install -y -qq \
-      curl wget git openssl ca-certificates gnupg \
+      curl wget git openssl openssh-client ca-certificates gnupg \
       lsb-release software-properties-common \
-      python3 python3-pip acl \
+      python3 python3-pip acl dnsutils \
       2>/dev/null
     ok "Base packages installed"
 
     if ! command -v docker &>/dev/null; then
       info "Installing Docker Engine (official repo)..."
       install -m 0755 -d /etc/apt/keyrings
-      curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+      # Ubuntu derivatives use Ubuntu's packages
+      local distro=ubuntu codename
+      grep -qE '^ID="?debian' /etc/os-release && distro=debian
+      codename=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+      curl -fsSL "https://download.docker.com/linux/${distro}/gpg" \
         | gpg --dearmor -o /etc/apt/keyrings/docker.gpg 2>/dev/null
       chmod a+r /etc/apt/keyrings/docker.gpg
       echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
-https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" \
+https://download.docker.com/linux/${distro} ${codename} stable" \
         > /etc/apt/sources.list.d/docker.list
       apt-get update -qq
       apt-get install -y -qq \
@@ -228,7 +302,7 @@ https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" \
     fi
 
   elif command -v dnf &>/dev/null; then
-    dnf install -y -q curl wget git openssl ca-certificates python3 python3-pip acl
+    dnf install -y -q curl wget git openssl openssh-clients ca-certificates python3 python3-pip acl bind-utils
     if ! command -v docker &>/dev/null; then
       dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
       dnf install -y -q docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -297,7 +371,7 @@ RemainAfterExit=yes
 [Install]
 WantedBy=basic.target
 UNIT
-    systemctl daemon-reload
+    systemctl daemon-reload || true
   fi
   systemctl enable --now disable-thp.service 2>/dev/null || true
   ok "Transparent HugePages disabled (persistent — disable-thp.service)"
@@ -323,8 +397,9 @@ UNIT
 
   # ── Groups ────────────────────────────────────────────────────────────────
   # gnukontrolr  (GID 999) — maps to panelapi inside containers
+  # -o: Ubuntu 24.04 already uses 999 for one of its own groups
   if ! getent group gnukontrolr &>/dev/null; then
-    groupadd -r -g "$PANEL_GID" gnukontrolr
+    groupadd -r -o -g "$PANEL_GID" gnukontrolr
     ok "Group 'gnukontrolr' created  (GID ${PANEL_GID})"
   else
     ok "Group 'gnukontrolr' exists   (GID $(getent group gnukontrolr | cut -d: -f3))"
@@ -332,7 +407,7 @@ UNIT
 
   # docker  (GID = socket GID) — ensures host tools can also run docker commands
   if ! getent group docker &>/dev/null; then
-    groupadd -g "$DOCKER_SOCK_GID" docker
+    groupadd -o -g "$DOCKER_SOCK_GID" docker
     ok "Group 'docker' created       (GID ${DOCKER_SOCK_GID})"
   else
     ok "Group 'docker' exists        (GID $(getent group docker | cut -d: -f3))"
@@ -341,7 +416,7 @@ UNIT
   # ── Service user ─────────────────────────────────────────────────────────
   # panelapi  (UID 999) — no login shell, no home, in gnukontrolr + docker groups
   if ! getent passwd panelapi &>/dev/null; then
-    useradd -r -u "$PANEL_UID" -g gnukontrolr \
+    useradd -r -o -u "$PANEL_UID" -g gnukontrolr \
       -G docker \
       -s /usr/sbin/nologin \
       -d /var/webpanel \
@@ -402,7 +477,7 @@ UNIT
         "https://ifconfig.me/ip" \
         "https://ipecho.net/plain" \
         "https://checkip.amazonaws.com"; do
-      _ip=$(curl -fsSL --max-time 4 "$_url" 2>/dev/null | tr -d '[:space:]')
+      _ip=$(curl -fsSL --max-time 4 "$_url" 2>/dev/null | tr -d '[:space:]') || true
       # Validate it looks like an IPv4 address
       if [[ "$_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
         DETECTED_IP="$_ip"
@@ -412,7 +487,7 @@ UNIT
     # Final fallback: primary interface IP
     if [[ -z "$DETECTED_IP" ]]; then
       DETECTED_IP=$(ip -4 route get 8.8.8.8 2>/dev/null | grep -oP 'src \K[0-9.]+' \
-                    || hostname -I 2>/dev/null | awk '{print $1}')
+                    || hostname -I 2>/dev/null | awk '{print $1}') || true
     fi
 
     echo -e "${DIM}  ─────────────────────────────────────────────────────────${NC}"
@@ -426,13 +501,15 @@ UNIT
 
     info "Generating cryptographic secrets..."
     SECRET_KEY_VAL=$(gen_secret)
+    ENCRYPTION_KEY_VAL=$(gen_secret)
+    ENCRYPTION_SALT_VAL=$(gen_secret | cut -c1-32)
     CONTAINER_TOKEN_VAL=$(gen_secret)
-    MYSQL_ROOT_PASS=$(gen_secret | head -c 32)
-    MYSQL_PASS=$(gen_secret | head -c 32)
-    POSTGRES_PASS=$(gen_secret | head -c 32)
-    REDIS_PASS=$(gen_secret | head -c 32)
-    PDNS_KEY=$(gen_secret | head -c 64)
-    GRAFANA_PASS=$(gen_secret | head -c 20)
+    MYSQL_ROOT_PASS=$(gen_secret | cut -c1-32)
+    MYSQL_PASS=$(gen_secret | cut -c1-32)
+    POSTGRES_PASS=$(gen_secret | cut -c1-32)
+    REDIS_PASS=$(gen_secret | cut -c1-32)
+    PDNS_KEY=$(gen_secret | cut -c1-64)
+    GRAFANA_PASS=$(gen_secret | cut -c1-20)
 
     cat > .env <<EOF
 # GnuKontrolR — Runtime Environment
@@ -442,7 +519,11 @@ UNIT
 # ── Panel ────────────────────────────────────────────────────────────────────
 PANEL_DOMAIN=${PANEL_DOMAIN_VAL}
 SERVER_IP=${SERVER_IP_VAL}
+ENVIRONMENT=production
 SECRET_KEY=${SECRET_KEY_VAL}
+# Changing these two makes stored encrypted data unreadable
+ENCRYPTION_KEY=${ENCRYPTION_KEY_VAL}
+ENCRYPTION_SALT=${ENCRYPTION_SALT_VAL}
 CONTAINER_API_TOKEN=${CONTAINER_TOKEN_VAL}
 DEBUG_LEVEL=0
 
@@ -481,15 +562,11 @@ EOF
     chmod 600 .env
     ok ".env generated  (secrets randomised, mode 600)"
   else
-    ok ".env exists — skipping generation"
+    ok ".env exists — keeping its values"
   fi
+  ensure_env
 
-  # Always sync PDNS_API_KEY from .env → pdns.conf
-  PDNS_KEY_LIVE=$(grep '^PDNS_API_KEY=' .env | cut -d= -f2-)
-  if [[ -n "$PDNS_KEY_LIVE" ]] && [[ -f docker/powerdns/pdns.conf ]]; then
-    sed -i "s/^api-key=
-    ok "pdns.conf api-key synced"
-  fi
+  sync_pdns_key
 
   done_step
 
@@ -519,12 +596,7 @@ EOF
   spin "Pulling traefik:v3.3"   docker pull traefik:v3.3   --quiet
 
   echo ""
-  for ver in 8.1 8.2 8.3 8.4; do
-    spin "Building webpanel/php-site:${ver}" \
-      docker build --build-arg PHP_VERSION="${ver}" \
-        -t "webpanel/php-site:${ver}" docker/site-template/ --quiet \
-      || warn "webpanel/php-site:${ver} failed — skipping"
-  done
+  build_site_images
 
   echo ""
   spin "Building localdns (dnsmasq)" \
@@ -535,12 +607,6 @@ EOF
     docker compose build --no-cache webpanel
   ok "gnukontrolr-webpanel image built"
 
-  # Extract compiled frontend from image to host bind-mount path
-  info "Extracting frontend dist to ./frontend/dist ..."
-  CID=$(docker create gnukontrolr-webpanel)
-  docker cp "${CID}:/app/frontend/dist/." ./frontend/dist/
-  docker rm "$CID" >/dev/null
-  ok "Frontend dist ready"
 
   done_step
 
@@ -559,8 +625,7 @@ EOF
   ok "Services started"
 
   wait_healthy webpanel_mysql 120 || true
-  info "Waiting for panel API to initialise database..."
-  sleep 8
+  wait_healthy webpanel_api 120 || warn "Check: docker compose logs webpanel"
 
   echo ""
   echo -e "${DIM}  ─────────────────────────────────────────────────────────${NC}"
@@ -618,20 +683,20 @@ PYEOF
   echo -e "  ║  ${NC}${BOLD}  Installation complete!${GREEN}                               ║"
   echo '  ╠══════════════════════════════════════════════════════════╣'
   echo -e "  ║  Panel URL  ${CYAN}https://${_DOMAIN}${GREEN}$(printf '%*s' $((29 - ${#_DOMAIN})) '')║"
-  echo -e "  ║  API direct ${CYAN}http://${_IP}:8000${GREEN}$(printf '%*s' $((30 - ${#_IP})) '')║"
+  echo -e "  ║  API direct ${CYAN}http://127.0.0.1:8000${GREEN}$(printf '%*s' 21 '')║"
   echo -e "  ║  Admin user ${CYAN}${ADMIN_USER}${GREEN}$(printf '%*s' $((40 - ${#ADMIN_USER})) '')║"
   echo '  ╠══════════════════════════════════════════════════════════╣'
   echo -e "  ║  ${NC}${YELLOW}Next steps:${GREEN}                                           ║"
   echo -e "  ║  ${NC}1. Point DNS A-record for ${_DOMAIN} → ${_IP}${GREEN}$(printf '%*s' $((1)) '')║"
-  echo    '  ║  2. Open ports: 80 443 25 587 143 993 110 995 53       ║'
+  echo    '  ║  2. Open ports: 80 443 53                               ║'
   echo    '  ║  3. Traefik will auto-issue SSL once DNS resolves       ║'
   echo    '  ║  4. Local DNS test:                                     ║'
-  echo -e "  ║     ${NC}dig @${_IP} -p 5335 ${_DOMAIN}${GREEN}$(printf '%*s' $((1)) '')║"
+  echo -e "  ║     ${NC}dig @127.0.0.1 -p 5335 ${_DOMAIN}${GREEN}$(printf '%*s' $((1)) '')║"
   echo '  ╚══════════════════════════════════════════════════════════╝'
   echo -e "${NC}"
   echo -e "  ${YELLOW}Next steps:${NC}"
   echo -e "  1. Point your domain's DNS A-record to $(grep '^SERVER_IP=' .env | cut -d= -f2-)"
-  echo -e "  2. Open port 80/443/25/587/143/993/110/995/53 in your firewall"
+  echo -e "  2. Open ports 80, 443 and 53 in your firewall (mail ports stay local, see docs/Installation.md)"
   echo -e "  3. Traefik will auto-issue Let's Encrypt certs once DNS resolves"
   echo ""
 }
@@ -640,8 +705,8 @@ PYEOF
 
 cmd_start() {
   require_env
+  ensure_env
   apply_port_fixes
-  export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 984)
   info "Starting GnuKontrolR..."
   dc up -d
 
@@ -662,8 +727,8 @@ cmd_stop() {
 
 cmd_restart() {
   require_env
+  ensure_env
   apply_port_fixes
-  export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 984)
   info "Applying config changes and restarting services..."
   # Use 'up -d' rather than 'restart' so compose detects any config/env changes
   # and recreates only the containers whose config changed.
@@ -691,53 +756,32 @@ cmd_update() {
   require_env
   banner
   step "Update — pulling latest code"
-  git pull --ff-only 2>/dev/null || warn "Git pull failed — continuing with local code"
+  # The installer writes keys into tracked config files, so set local changes aside
+  git pull --ff-only --autostash || die "git pull failed. Solve the problem above, then run this command again."
   ok "Code ready  ($(git log -1 --format='%h %s' 2>/dev/null || echo 'no git'))"
   done_step
+  # Go on with the version of this script that was just pulled
+  exec bash "$INSTALL_DIR/setup.sh" finish-update
+}
 
-  step "Update — npm dependencies"
-  if [ -f frontend/package.json ]; then
-    cd frontend
-    npm install --loglevel=warn 2>&1 | tail -3
-    cd "$INSTALL_DIR"
-    ok "npm dependencies updated"
-  else
-    warn "frontend/package.json not found — skipping npm"
-  fi
-  done_step
-
-  step "Update — pip dependencies"
-  if [ -f backend/requirements.txt ]; then
-    # Install inside a temp container so pip deps are baked into the Docker build
-    ok "pip dependencies will be installed during Docker build"
-  else
-    warn "backend/requirements.txt not found"
-  fi
-  done_step
-
-  step "Update — rebuild frontend"
-  if [ -d frontend/node_modules ]; then
-    cd frontend && npm run build 2>&1 | tail -3 && cd "$INSTALL_DIR"
-    ok "Frontend rebuilt"
-  else
-    warn "node_modules missing — frontend will be built inside Docker"
-  fi
-  done_step
-
+cmd_finish_update() {
+  ensure_env     # Compose stops when a required setting is missing
+  sync_pdns_key
   step "Update — rebuilding images"
   info "Pulling updated base images..."
-  dc pull --quiet 2>/dev/null || true
+  dc pull --quiet --ignore-buildable || warn "Some images could not be updated"
 
-  info "Rebuilding panel API + frontend..."
-  dc build webpanel 2>&1 | tail -3
-  ok "Panel image rebuilt"
+  info "Rebuilding panel API + web interface..."
+  dc build
+  build_site_images
   done_step
 
   step "Update — restarting containers"
-  dc up -d --remove-orphans 2>&1 | tail -5
+  dc up -d --remove-orphans
   ok "All containers running"
   done_step
 
+  warn "Existing sites keep their old image until you rebuild them on the Docker page."
   echo -e "\n  ${GREEN}${BOLD}Update complete.${NC}\n"
 }
 
@@ -748,7 +792,6 @@ cmd_repair() {
   step "Repair — host directories & permissions"
 
   PANEL_UID=999; PANEL_GID=999
-  export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 984)
 
   declare -a REPAIR_DIRS=(
     "/var/webpanel:root:root:755"
@@ -784,34 +827,32 @@ cmd_repair() {
 
   step "Repair — groups & users"
   DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 984)
-  getent group gnukontrolr &>/dev/null || groupadd -r -g "$PANEL_GID" gnukontrolr
-  getent group docker       &>/dev/null || groupadd    -g "$DOCKER_SOCK_GID" docker
+  getent group gnukontrolr &>/dev/null || groupadd -r -o -g "$PANEL_GID" gnukontrolr
+  getent group docker       &>/dev/null || groupadd    -o -g "$DOCKER_SOCK_GID" docker
   getent passwd panelapi    &>/dev/null || \
-    useradd -r -u "$PANEL_UID" -g gnukontrolr -G docker -s /usr/sbin/nologin \
+    useradd -r -o -u "$PANEL_UID" -g gnukontrolr -G docker -s /usr/sbin/nologin \
             -d /var/webpanel -c "GnuKontrolR panel service" -M panelapi
   usermod -aG docker,gnukontrolr panelapi 2>/dev/null || true
   ok "Users and groups verified"
   done_step
 
-  step "Repair — PowerDNS API key sync"
-  PDNS_KEY_LIVE=$(grep '^PDNS_API_KEY=' .env | cut -d= -f2-)
-  if [[ -n "$PDNS_KEY_LIVE" ]] && [[ -f docker/powerdns/pdns.conf ]]; then
-    sed -i "s/^api-key=
-    ok "pdns.conf api-key synced"
-  fi
+  step "Repair — settings"
+  ensure_env
+  sync_pdns_key
   done_step
 
   step "Repair — MySQL database & user"
-  if dc ps mysql 2>/dev/null | grep -q "running"; then
-    MYSQL_ROOT=$(grep '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)
-    MYSQL_PASS=$(grep '^MYSQL_PASSWORD='      .env | cut -d= -f2-)
-    dc exec -T mysql mysql -u root -p"${MYSQL_ROOT}" 2>/dev/null <<SQL || true
+  if is_running mysql; then
+    if mysql_run <<SQL
 CREATE DATABASE IF NOT EXISTS webpanel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'webpanel'@'%' IDENTIFIED BY '${MYSQL_PASS}';
+CREATE USER IF NOT EXISTS 'webpanel'@'%' IDENTIFIED BY '$(env_get MYSQL_PASSWORD)';
 GRANT ALL PRIVILEGES ON webpanel.* TO 'webpanel'@'%';
-FLUSH PRIVILEGES;
 SQL
-    ok "MySQL: database 'webpanel' and user verified"
+    then
+      ok "MySQL: database 'webpanel' and user verified"
+    else
+      warn "MySQL: could not check the database (see the error above)"
+    fi
   else
     warn "MySQL not running — skipping DB repair"
   fi
@@ -846,25 +887,49 @@ cmd_test() {
   done_step
 
   step "Containers"
-  for svc in webpanel_api webpanel_mysql webpanel_redis webpanel_traefik \
-             webpanel_powerdns webpanel_localdns webpanel_opendkim \
-             webpanel_docker_api_proxy; do
-    _test "$svc running" docker inspect --format='{{.State.Running}}' "$svc" | grep -q true
+  # A container that keeps crashing also counts as running, so look at its health check
+  local service state
+  for service in $(dc config --services); do
+    state=$(docker inspect --format '{{.State.Health.Status}}' "webpanel_${service//-/_}" 2>/dev/null || true)
+    [[ "$service" == webpanel ]] && \
+      state=$(docker inspect --format '{{.State.Health.Status}}' webpanel_api 2>/dev/null || true)
+    if [[ "$state" == healthy ]]; then
+      _pass "$service healthy"
+    else
+      _fail "$service ${state:-is missing}"
+    fi
   done
   done_step
 
   step "API endpoints"
   API="http://localhost:8000"
 
-  # Login
-  TOKEN=$(curl -sf -X POST "$API/api/auth/token" \
-    -d "username=admin&password=admin" 2>/dev/null \
-    | python3 -c "import sys,json; print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null || true)
+  _test "GET  /health" curl -sf "$API/health"
 
+  # A short-lived admin token made inside the panel, so no password is needed here
+  TOKEN=$(dc exec -T webpanel python3 - 2>/dev/null <<'PYEOF' || true
+import asyncio, sys
+sys.path.insert(0, '/app')
+from datetime import timedelta
+from sqlalchemy import select
+from app.auth import create_token
+from app.database import AsyncSessionLocal
+from app.models.user import Role, User
+
+async def main():
+    async with AsyncSessionLocal() as db:
+        user = await db.scalar(select(User).where(User.role == Role.superadmin, User.is_active).limit(1))
+        if user:
+            claims = {'sub': str(user.id), 'role': user.role.value, 'type': 'access', 'mfa': True}
+            print(create_token(claims, timedelta(minutes=2)))
+
+asyncio.run(main())
+PYEOF
+)
   if [[ -n "$TOKEN" ]]; then
-    _pass "POST /api/auth/token  (login)"
+    _pass "admin access token"
   else
-    _fail "POST /api/auth/token  (login — check admin password)"
+    _fail "admin access token  (is there a superadmin account?)"
   fi
 
   AUTH_H="Authorization: Bearer ${TOKEN}"
@@ -882,16 +947,15 @@ cmd_test() {
   done_step
 
   step "DNS & mail"
-  SERVER_IP_VAL=$(grep '^SERVER_IP=' .env | cut -d= -f2-)
   _test "localdns responds on port 5335" \
-    dig @"$SERVER_IP_VAL" -p 5335 +time=3 +tries=1 version.bind CHAOS TXT
+    dig @127.0.0.1 -p 5335 +time=3 +tries=1 version.bind CHAOS TXT
   done_step
 
   step "Docker socket proxy"
   _test "docker-api-proxy /version" \
-    docker exec webpanel_docker_api_proxy curl -sf http://localhost:2375/version
+    docker exec webpanel_docker_api_proxy curl -sf http://127.0.0.1:2375/version
   _test "docker-api-proxy v1.24 rewrite" \
-    docker exec webpanel_docker_api_proxy curl -sf http://localhost:2375/v1.24/version
+    docker exec webpanel_docker_api_proxy curl -sf http://127.0.0.1:2375/v1.24/version
   done_step
 
   step "Local virtual DNS — end-to-end test"
@@ -899,7 +963,7 @@ cmd_test() {
   PANEL_DOM=$(grep '^PANEL_DOMAIN=' .env | cut -d= -f2-)
 
   # Resolve panel domain via local dnsmasq on port 5335
-  RESOLVED=$(dig @"$SERVER_IP_TEST" -p 5335 +short +time=3 +tries=1 "$PANEL_DOM" 2>/dev/null | head -1 || true)
+  RESOLVED=$(dig @127.0.0.1 -p 5335 +short +time=3 +tries=1 "$PANEL_DOM" 2>/dev/null | head -1 || true)
   if [[ "$RESOLVED" == "$SERVER_IP_TEST" ]]; then
     _pass "localdns resolves ${PANEL_DOM} → ${RESOLVED}"
   elif [[ -n "$RESOLVED" ]]; then
@@ -915,7 +979,7 @@ cmd_test() {
       | python3 -c "import sys,json; z=json.load(sys.stdin); print(z[0].get('name','').rstrip('.')) if z else print('')" 2>/dev/null || true)
 
     if [[ -n "$FIRST_DOMAIN" ]]; then
-      DOM_IP=$(dig @"$SERVER_IP_TEST" -p 5335 +short +time=3 +tries=1 "$FIRST_DOMAIN" 2>/dev/null | head -1 || true)
+      DOM_IP=$(dig @127.0.0.1 -p 5335 +short +time=3 +tries=1 "$FIRST_DOMAIN" 2>/dev/null | head -1 || true)
       if [[ -n "$DOM_IP" ]]; then
         _pass "localdns resolves ${FIRST_DOMAIN} → ${DOM_IP}"
       else
@@ -938,52 +1002,194 @@ cmd_test() {
   fi
 }
 
+# Stream a folder of a container as a compressed archive. The volumes are mounted read-only
+# into a small helper container, because not every image has tar.
+volume_backup() {
+  docker run --rm --volumes-from "$1:ro" alpine:3.21 tar -C "$2" -czf - .
+}
+
+volume_restore() {
+  docker run --rm -i --volumes-from "$1" alpine:3.21 \
+    sh -c 'find "$1" -mindepth 1 -delete && tar -C "$1" -xzf -' sh "$2"
+}
+
+# container:folder:archive for data that is copied as files
+BACKUP_VOLUMES=(
+  "webpanel_powerdns:/var/lib/powerdns:powerdns.tar.gz"
+  "webpanel_dovecot:/srv/vmail:mail.tar.gz"
+  "webpanel_opendkim:/etc/opendkim/keys:dkim.tar.gz"
+)
+
+site_containers() { docker ps --filter "label=gnukontrolr.acme_email" --format '{{.Names}}'; }
+
 cmd_backup() {
+  require_root
   require_env
-  BACKUP_DIR="$INSTALL_DIR/backups/$(date +%Y%m%d_%H%M%S)"
-  mkdir -p "$BACKUP_DIR"
+  local dir entry container path archive site rc
+  for service in mysql postgres webpanel; do
+    is_running "$service" || die "$service is not running. Start it first: bash setup.sh start"
+  done
+  umask 077   # the backup holds every password and all customer data
+  dir="$INSTALL_DIR/backups/$(date +%Y%m%d_%H%M%S)"
+  mkdir -p "$dir/site-databases"
+  trap 'echo -e "\n  ${RED}✘${NC}  Backup failed. $dir is incomplete." >&2' ERR
 
-  info "Backing up MySQL..."
-  MYSQL_ROOT_PASSWORD="$(grep ^MYSQL_ROOT_PASSWORD= .env | cut -d= -f2-)"
-  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" dc exec -T mysql mysqldump \
-    -u root \
-    --all-databases --single-transaction 2>/dev/null \
-    > "$BACKUP_DIR/mysql_all.sql"
+  info "MySQL..."
+  MYSQL_PWD="$(env_get MYSQL_ROOT_PASSWORD)" dc exec -T -e MYSQL_PWD mysql mysqldump -u root \
+    --all-databases --single-transaction --routines --events --triggers | gzip > "$dir/mysql_all.sql.gz"
 
-  info "Backing up .env..."
-  cp .env "$BACKUP_DIR/env.bak"
+  info "PostgreSQL..."
+  dc exec -T postgres pg_dumpall -U webpanel --clean --if-exists | gzip > "$dir/postgres_all.sql.gz"
 
-  info "Backing up Docker volumes list..."
-  docker volume ls --filter name=gnukontrolr > "$BACKUP_DIR/volumes.txt" 2>/dev/null || true
-  docker volume ls --filter name=webpanel    >> "$BACKUP_DIR/volumes.txt" 2>/dev/null || true
+  info "Panel database..."
+  dc exec -T webpanel python3 -c '
+import shutil, sqlite3, sys, tempfile
+with tempfile.NamedTemporaryFile() as tmp:
+    source, copy = sqlite3.connect("/app/data/webpanel.db"), sqlite3.connect(tmp.name)
+    source.backup(copy)
+    copy.close()
+    shutil.copyfileobj(open(tmp.name, "rb"), sys.stdout.buffer)
+' | gzip > "$dir/panel.db.gz"
 
-  ok "Backup saved to $BACKUP_DIR"
+  for entry in "${BACKUP_VOLUMES[@]}"; do
+    IFS=: read -r container path archive <<< "$entry"
+    info "$archive..."
+    volume_backup "$container" "$path" > "$dir/$archive"
+  done
+
+  info "Site files..."
+  rc=0
+  tar -C /var/webpanel -czf "$dir/sites.tar.gz" sites || rc=$?
+  # 1 means that a file changed while it was read, which is normal on a live site
+  [[ $rc -le 1 ]] || { warn "tar failed with code $rc"; false; }
+
+  for site in $(site_containers); do
+    info "Database of $site..."
+    docker exec "$site" sh -c \
+      'MYSQL_PWD="$(cat /var/db/mysql_root_pass)" exec mysqldump --socket=/var/run/mysqld/mysqld.sock -uroot \
+         --all-databases --single-transaction' | gzip > "$dir/site-databases/$site.sql.gz"
+  done
+
+  info "Settings and keys..."
+  cp .env "$dir/env.bak"
+  tar -czf "$dir/config.tar.gz" docker/powerdns/pdns.conf docker/traefik/dynamic
+  tar -C /var/webpanel -czf "$dir/panel_ssh.tar.gz" panel_ssh
+
+  (cd "$dir" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+  trap - ERR
+  ok "Backup saved to $dir ($(du -sh "$dir" | cut -f1))"
+  warn "It contains every password. Keep a copy on another machine, in a safe place."
 }
 
 cmd_restore() {
+  require_root
   require_env
-  BACKUP_DIR="${2:-}"
-  if [[ -z "$BACKUP_DIR" ]]; then
+  local dir="${2:-}" entry container path archive key
+  if [[ -z "$dir" ]]; then
     echo "Available backups:"
     ls -1 "$INSTALL_DIR/backups/" 2>/dev/null || die "No backups found"
-    read -rp "Enter backup folder name: " BACKUP_DIR
-    # Sanitize: strip leading path components, dots, and slashes
-    BACKUP_DIR="$(basename "$BACKUP_DIR")"
-    BACKUP_DIR="$INSTALL_DIR/backups/$BACKUP_DIR"
+    read -rp "Enter backup folder name: " dir
   fi
-  [[ -f "$BACKUP_DIR/mysql_all.sql" ]] || die "No mysql_all.sql in $BACKUP_DIR"
+  [[ -d "$dir" ]] || dir="$INSTALL_DIR/backups/$(basename "$dir")"
+  [[ -f "$dir/SHA256SUMS" ]] || die "$dir is not a complete backup (SHA256SUMS is missing)"
+  dir="$(cd "$dir" && pwd)"
+  (cd "$dir" && sha256sum --quiet -c SHA256SUMS) || die "The backup is damaged"
+  for service in mysql postgres webpanel; do
+    is_running "$service" || die "$service is not running. Start it first: bash setup.sh start"
+  done
 
-  warn "This will overwrite all databases. Continue? [y/N]"
-  read -r CONFIRM
+  warn "This replaces ALL databases, site files, mail and DNS zones with the backup of $(basename "$dir")."
+  read -rp "  Type 'restore' to continue: " CONFIRM
+  [[ "$CONFIRM" == restore ]] || { info "Aborted"; exit 0; }
+
+  info "Stopping the panel..."
+  dc stop webpanel
+
+  info "MySQL..."
+  # The dump brings back the accounts of its day. Give them today's passwords.
+  { gunzip -c "$dir/mysql_all.sql.gz"
+    echo "FLUSH PRIVILEGES;"
+    mysql_password_sql "$(env_get MYSQL_ROOT_PASSWORD)" "$(env_get MYSQL_PASSWORD)"
+  } | mysql_run
+
+  info "PostgreSQL..."
+  # The dump also tries to drop the account that runs it, so a few errors are normal
+  { gunzip -c "$dir/postgres_all.sql.gz"
+    printf "ALTER ROLE webpanel PASSWORD '%s';\n" "$(env_get POSTGRES_PASSWORD)"
+  } | dc exec -T postgres psql -q -U webpanel -d postgres > /dev/null
+
+  info "Panel database..."
+  gunzip -c "$dir/panel.db.gz" | docker run --rm -i --volumes-from webpanel_api alpine:3.21 sh -c \
+    'rm -f /app/data/webpanel.db-wal /app/data/webpanel.db-shm && cat > /app/data/webpanel.db && chown "$(stat -c %u:%g /app/data)" /app/data/webpanel.db'
+
+  for entry in "${BACKUP_VOLUMES[@]}"; do
+    IFS=: read -r container path archive <<< "$entry"
+    info "$archive..."
+    docker stop "$container" >/dev/null
+    volume_restore "$container" "$path" < "$dir/$archive"
+  done
+
+  info "Site files..."
+  tar -C /var/webpanel -xzf "$dir/sites.tar.gz"
+  tar -C /var/webpanel -xzf "$dir/panel_ssh.tar.gz"
+
+  # Encrypted columns in the restored database need the keys they were written with
+  for key in ENCRYPTION_KEY ENCRYPTION_SALT; do
+    env_set "$key" "$(env_get "$key" "$dir/env.bak")"
+  done
+  ensure_env
+
+  info "Starting everything..."
+  dc up -d
+  ok "Restore complete"
+  if [[ -n "$(ls -A "$dir/site-databases")" ]]; then
+    info "Sites also have their own databases. On the same server they were left as they are."
+    info "To load one: gunzip -c $dir/site-databases/SITE.sql.gz | docker exec -i SITE \\"
+    info "  sh -c 'MYSQL_PWD=\$(cat /var/db/mysql_root_pass) mysql --socket=/var/run/mysqld/mysqld.sock -uroot'"
+  fi
+}
+
+mysql_password_sql() {
+  cat <<SQL
+ALTER USER IF EXISTS 'root'@'localhost' IDENTIFIED BY '$1', 'root'@'%' IDENTIFIED BY '$1', 'webpanel'@'%' IDENTIFIED BY '$2';
+SQL
+}
+
+cmd_rotate_secrets() {
+  require_root
+  require_env
+  ensure_env
+  local root_pass panel_pass pg_pass saved
+  is_running mysql && is_running postgres || die "MySQL and PostgreSQL must be running"
+
+  warn "This replaces the panel's signing key and the MySQL, PostgreSQL, Redis and PowerDNS passwords."
+  warn "Everyone is signed out and the services restart. Site containers keep their own logins."
+  read -rp "  Continue? [y/N]: " CONFIRM
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || { info "Aborted"; exit 0; }
 
-  info "Restoring MySQL..."
-  MYSQL_ROOT_PASSWORD="$(grep ^MYSQL_ROOT_PASSWORD= .env | cut -d= -f2-)"
-  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" dc exec -T mysql mysql \
-    -u root \
-    < "$BACKUP_DIR/mysql_all.sql"
+  saved=".env.before-rotation"
+  install -m 600 .env "$saved"
 
-  ok "Restore complete"
+  # Each password goes into .env as soon as its server accepted it, so that a failure
+  # half way leaves settings that still work.
+  root_pass=$(gen_secret | cut -c1-32); panel_pass=$(gen_secret | cut -c1-32); pg_pass=$(gen_secret | cut -c1-32)
+  mysql_password_sql "$root_pass" "$panel_pass" | mysql_run
+  env_set MYSQL_ROOT_PASSWORD "$root_pass"
+  env_set MYSQL_PASSWORD "$panel_pass"
+  ok "MySQL passwords changed"
+
+  echo "ALTER ROLE webpanel PASSWORD '$pg_pass';" | dc exec -T postgres psql -q -v ON_ERROR_STOP=1 -U webpanel -d postgres
+  env_set POSTGRES_PASSWORD "$pg_pass"
+  ok "PostgreSQL password changed"
+
+  env_set REDIS_PASSWORD "$(gen_secret | cut -c1-32)"
+  env_set PDNS_API_KEY   "$(gen_secret | cut -c1-64)"
+  env_set SECRET_KEY     "$(gen_secret)"
+  sync_pdns_key
+  ok "Signing key, Redis password and PowerDNS key changed"
+
+  dc up -d
+  ok "Done. The old values are in $saved. Delete it once everything works."
 }
 
 cmd_reset_pass() {
@@ -995,7 +1201,7 @@ cmd_reset_pass() {
 
   # Pass values as env vars — never interpolate user input into Python source code
   GNK_UNAME="$UNAME" GNK_NPASS="$NPASS" dc exec -T -e GNK_UNAME -e GNK_NPASS webpanel python3 - <<'PYEOF'
-import asyncio, sys, os
+import asyncio, sys, os, time
 sys.path.insert(0, '/app')
 from app.database import init_db, AsyncSessionLocal
 from app.models.user import User
@@ -1012,6 +1218,7 @@ async def main():
         if not u:
             print('User not found'); return
         u.hashed_password = hash_password(npass)
+        u.sessions_valid_after = time.time()   # sign out every session
         await db.commit()
         print(f'Password updated for {u.username}')
 
@@ -1093,8 +1300,9 @@ cmd_help() {
   echo -e "  ${CYAN}  logs [svc]${NC}     Tail logs (optionally for one service)"
   echo ""
   echo -e "  ${BOLD}${CYAN}Data${NC}"
-  echo -e "  ${CYAN}  backup${NC}         Dump MySQL + .env to backups/"
+  echo -e "  ${CYAN}  backup${NC}         Save databases, sites, mail, DNS and settings to backups/"
   echo -e "  ${CYAN}  restore${NC}        Restore from a backup"
+  echo -e "  ${CYAN}  rotate-secrets${NC} Replace the signing key and the database and Redis passwords"
   echo ""
   echo -e "  ${BOLD}${CYAN}Users${NC}"
   echo -e "  ${CYAN}  reset-pass${NC}     Reset a panel user's password"
@@ -1112,6 +1320,7 @@ cmd_help() {
 case "$CMD" in
   install)          cmd_install ;;
   update|--update)  cmd_update ;;
+  finish-update)    cmd_finish_update ;;   # second half of update
   repair|--repair)  cmd_repair ;;
   test|--test)      cmd_test ;;
   start)            cmd_start ;;
@@ -1123,6 +1332,7 @@ case "$CMD" in
   restore)          cmd_restore "$@" ;;
   reset-pass)       cmd_reset_pass ;;
   add-user)         cmd_add_user ;;
+  rotate-secrets)   cmd_rotate_secrets ;;
   uninstall)        cmd_uninstall ;;
   help|--help|-h)   cmd_help ;;
   *) warn "Unknown command: $CMD"; cmd_help; exit 1 ;;

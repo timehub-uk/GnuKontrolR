@@ -6,7 +6,7 @@ import {
   FolderOpen, Database, Mail, ShieldCheck, ScrollText,
   HardDrive, Terminal, Settings, LogOut,
   Package, Eye, Activity, Shield, ChevronRight, ChevronLeft, Cpu,
-  LayoutGrid, PanelLeftClose, PanelLeftOpen, BrainCircuit, Stethoscope, Bell, Network, Bot, Clock,
+  LayoutGrid, PanelLeftClose, PanelLeftOpen, Stethoscope, Bell, Clock,
   Smartphone, FileText, Cookie, ClipboardList,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -64,7 +64,7 @@ const NAV_GROUPS = [
       { to: '/ssl',       icon: ShieldCheck, label: 'SSL / TLS' },
       { to: '/backups',   icon: HardDrive,   label: 'Backups'   },
       { to: '/logs',      icon: ScrollText,  label: 'Logs'      },
-      { to: '/terminal',  icon: Terminal,    label: 'Terminal'  },
+      { to: '/terminal',  icon: Terminal,    label: 'Terminal', superadminOnly: true },
     ],
   },
   {
@@ -257,7 +257,7 @@ export default function Layout({ children }) {
         {/* Nav */}
         <nav className={`flex-1 py-3 overflow-y-auto overflow-x-hidden space-y-0.5 ${collapsed ? 'px-1.5' : 'px-3'}`}>
           {NAV_GROUPS.map(group => {
-            const visible = group.items.filter(i => !i.adminOnly || isAdmin);
+            const visible = group.items.filter(i => (!i.adminOnly || isAdmin) && (!i.superadminOnly || user?.role === 'superadmin'));
             if (!visible.length) return null;
             return (
               <div key={group.label}>

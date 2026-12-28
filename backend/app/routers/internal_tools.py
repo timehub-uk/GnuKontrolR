@@ -19,19 +19,11 @@ log = logging.getLogger("webpanel.internal")
 
 
 @router.get("/security-audit")
-async def security_audit(
-    current: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
-):
+async def security_audit(current: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     findings = []
-    res = await db.execute(
-        select(User).where(User.role.in_([Role.admin, Role.superadmin]))
-    )
+    res = await db.execute(select(User).where(User.role.in_([Role.admin, Role.superadmin])))
     for u in res.scalars().all():
-        r = await db.execute(
-            select(MFADevice).where(
-                MFADevice.user_id == u.id, MFADevice.is_active == True
-            )
-        )
+        r = await db.execute(select(MFADevice).where(MFADevice.user_id == u.id, MFADevice.is_active == True))
         if not r.scalars().first():
             findings.append(
                 {
@@ -39,14 +31,10 @@ async def security_audit(
                     "item": "Admin has no active MFA device: " + u.username,
                 }
             )
-    res = await db.execute(
-        select(func.count()).select_from(User).where(User.is_active == False)
-    )
+    res = await db.execute(select(func.count()).select_from(User).where(User.is_active == False))
     inactive = res.scalar() or 0
     if inactive:
-        findings.append(
-            {"severity": "low", "item": str(inactive) + " inactive user account(s)"}
-        )
+        findings.append({"severity": "low", "item": str(inactive) + " inactive user account(s)"})
     r = await get_redis()
     if r:
         try:
@@ -68,9 +56,7 @@ async def security_audit(
 
 
 @router.get("/debug")
-async def debug_info(
-    current: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
-):
+async def debug_info(current: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     from app.routers.server import _collect_stats
 
     stats = _collect_stats()

@@ -12,11 +12,11 @@ Usage:
 
 This provides at-rest encryption for sensitive database fields.
 """
+
 import os
 import base64
 import logging
 from pathlib import Path
-from typing import Optional
 
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
@@ -36,8 +36,7 @@ _ENCRYPTION_SALT = os.environ.get("ENCRYPTION_SALT", "")
 if not _ENCRYPTION_SALT:
     _IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").lower() == "production"
     if _IS_PRODUCTION:
-        log.critical("FATAL: ENCRYPTION_SALT is not set in production. "
-                     "Set a random 32-char hex string in .env .")
+        log.critical("FATAL: ENCRYPTION_SALT is not set in production. Set a random 32-char hex string in .env .")
         raise SystemExit("Refusing to start without ENCRYPTION_SALT in production.")
     log.warning("ENCRYPTION_SALT not set — generating ephemeral salt (keys will change on restart!)")
     # Use SECRET_KEY as ephemeral salt so keys are at least unique per deployment

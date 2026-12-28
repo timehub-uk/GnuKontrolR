@@ -1,11 +1,10 @@
 # ── Local access — HTTPS on localhost and 127.0.0.1 ──────────────────────────
 #
 # Lets you reach the panel via https://localhost without needing to set a
-# PANEL_DOMAIN entry in /etc/hosts.  The self-signed cert from local.crt
-# is used (sniStrict: false allows this even without SNI).
+# PANEL_DOMAIN entry in /etc/hosts.  Traefik's own self-signed
+# certificate is used (sniStrict: false allows this even without SNI).
 #
-# Accept browser TLS warning once, or trust the cert with:
-#   mkcert -install   (then re-run setup.sh to regenerate local.crt)
+# Accept the browser TLS warning once, or set your own certificate in local-tls.yml.
 # ─────────────────────────────────────────────────────────────────────────────
 
 http:
@@ -15,7 +14,7 @@ http:
       entryPoints:
         - websecure
       service: webpanel-local-svc
-      tls: {}   # uses defaultCertificate from local-tls.yml
+      tls: {}
 
   services:
     webpanel-local-svc:

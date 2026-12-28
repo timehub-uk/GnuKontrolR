@@ -45,7 +45,7 @@ export default function LogsPage() {
   const editorRef   = useRef(null);
 
   useEffect(() => {
-    api.get('/api/domains').then(r => {
+    api.get('/api/domains/').then(r => {
       const list = r.data?.domains || r.data || [];
       setDomains(list);
     }).catch(() => {});
@@ -168,7 +168,7 @@ export default function LogsPage() {
       {/* Controls */}
       <div className="flex items-center gap-3 flex-wrap flex-shrink-0">
         <div className="relative">
-          <select value={source} onChange={e => handleSourceChange(e.target.value)}
+          <select aria-label="Log source" value={source} onChange={e => handleSourceChange(e.target.value)}
             className="input pr-8 appearance-none w-48">
             <optgroup label="System Services">
               {SYSTEM_SOURCES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -183,7 +183,7 @@ export default function LogsPage() {
         </div>
 
         <div className="relative">
-          <select value={tail} onChange={e => { setTail(Number(e.target.value)); }}
+          <select aria-label="Number of lines" value={tail} onChange={e => { setTail(Number(e.target.value)); }}
             className="input pr-8 appearance-none w-28">
             {TAIL_OPTIONS.map(n => <option key={n} value={n}>{n} lines</option>)}
           </select>
@@ -193,10 +193,10 @@ export default function LogsPage() {
         <form onSubmit={handleSearch} className="flex items-center gap-1.5 flex-1 max-w-sm">
           <div className="relative flex-1">
             <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted" />
-            <input type="text" value={search} onChange={e => setSearch(e.target.value)}
+            <input aria-label="Filter lines…" type="text" value={search} onChange={e => setSearch(e.target.value)}
               placeholder="Filter lines…" className="input pl-8 pr-8 w-full" />
             {search && (
-              <button type="button" onClick={() => { setSearch(''); fetchLogs(source, tail, ''); }}
+              <button aria-label="Clear filter" type="button" onClick={() => { setSearch(''); fetchLogs(source, tail, ''); }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink-primary">
                 <X size={12} />
               </button>

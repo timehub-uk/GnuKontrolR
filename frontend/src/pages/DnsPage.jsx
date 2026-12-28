@@ -149,6 +149,7 @@ function SoaPanel({ zone, rrsets, onRefresh }) {
 
   useEffect(() => {
     if (soa) setForm({ ...soa });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- soa is parsed from soaRaw
   }, [soaRaw]);
 
   if (!soa) return null;
@@ -196,8 +197,9 @@ function SoaPanel({ zone, rrsets, onRefresh }) {
 
   const f = (label, key, mono = false) => (
     <div>
-      <label className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">{label}</label>
+      <label htmlFor={`soa-${key}`} className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">{label}</label>
       <input
+        id={`soa-${key}`}
         className={`input w-full text-xs ${mono ? 'font-mono' : ''}`}
         value={form[key] || ''}
         onChange={e => setForm(x => ({ ...x, [key]: e.target.value }))}
@@ -294,7 +296,7 @@ export default function DnsPage() {
   const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA'];
 
   useEffect(() => {
-    api.get('/api/domains').then(r => {
+    api.get('/api/domains/').then(r => {
       const list = r.data?.domains || r.data || [];
       setDomains(list);
       if (list.length) setSelected(list[0].name || list[0]);
@@ -352,6 +354,7 @@ export default function DnsPage() {
       loadRecords(selected);
       loadExternal(selected);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- both load the zone passed in
   }, [selected]);
 
   const loadExternal = async (zone) => {
@@ -372,7 +375,7 @@ export default function DnsPage() {
     if (!selected) return;
     setEnsuring(true);
     try {
-      await api.post(`/api/dns/zones/ensure?zone=${encodeURIComponent(selected)}`);
+      await api.post(`/api/dns/zones/${encodeURIComponent(selected)}/ensure`);
       toastSuccess(`Zone ${selected} ensured in PowerDNS`);
       await loadRecords(selected);
     } catch (e) {
@@ -452,13 +455,6 @@ export default function DnsPage() {
     }
   };
 
-  // Detect if a record name is a subdomain of the selected zone
-  const isSubdomain = (name) => {
-    if (!name || !selected) return false;
-    const apex = selected.replace(/\.$/, '');
-    const n    = name.replace(/\.$/, '');
-    return n !== apex && n !== '@' && n !== '' && n.endsWith(`.${apex}`);
-  };
 
   return (
     <div className="space-y-5">
@@ -494,7 +490,7 @@ export default function DnsPage() {
 
       {/* Domain selector */}
       <div className="flex gap-3 flex-wrap items-center">
-        <select
+        <select aria-label="Domain"
           className="input w-56"
           value={selected}
           onChange={e => { setSelected(e.target.value); setRecords([]); setRawRrsets([]); setExtLookup(null); setZoneKind(null); }}
@@ -599,14 +595,14 @@ export default function DnsPage() {
       <div className="panel p-4">
         <h2 className="text-[13px] font-semibold text-ink-primary mb-3">Add DNS Record</h2>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <select className="input" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
+          <select aria-label="Record type" className="input" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
             {DNS_TYPES.map(t => <option key={t}>{t}</option>)}
           </select>
-          <input className="input" placeholder="Name (@ for root)" value={form.name}
+          <input aria-label="Name (@ for root)" className="input" placeholder="Name (@ for root)" value={form.name}
             onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-          <input className="input md:col-span-2" placeholder="Content / Value" value={form.content}
+          <input aria-label="Content / Value" className="input md:col-span-2" placeholder="Content / Value" value={form.content}
             onChange={e => setForm(f => ({ ...f, content: e.target.value }))} />
-          <input className="input" type="number" placeholder="TTL" value={form.ttl}
+          <input aria-label="TTL" className="input" type="number" placeholder="TTL" value={form.ttl}
             onChange={e => setForm(f => ({ ...f, ttl: parseInt(e.target.value) || 300 }))} />
         </div>
         <button
@@ -691,8 +687,8 @@ export default function DnsPage() {
             <div className="px-5 py-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">Type</label>
-                  <select
+                  <label htmlFor="dns-type" className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">Type</label>
+                  <select id="dns-type"
                     className="input w-full text-xs"
                     value={editRecord.type}
                     onChange={e => setEditRecord(r => ({ ...r, type: e.target.value }))}
@@ -701,8 +697,8 @@ export default function DnsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">TTL (seconds)</label>
-                  <input
+                  <label htmlFor="dns-ttl" className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">TTL (seconds)</label>
+                  <input id="dns-ttl"
                     className="input w-full text-xs font-mono"
                     type="number"
                     value={editRecord.ttl}
@@ -711,16 +707,16 @@ export default function DnsPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">Name</label>
-                <input
+                <label htmlFor="dns-name" className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">Name</label>
+                <input id="dns-name"
                   className="input w-full text-xs font-mono"
                   value={editRecord.name}
                   onChange={e => setEditRecord(r => ({ ...r, name: e.target.value }))}
                 />
               </div>
               <div>
-                <label className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">Content / Value</label>
-                <input
+                <label htmlFor="dns-content-value" className="block text-[10px] text-ink-faint uppercase tracking-wide mb-1">Content / Value</label>
+                <input id="dns-content-value"
                   className="input w-full text-xs font-mono"
                   value={editRecord.content}
                   onChange={e => setEditRecord(r => ({ ...r, content: e.target.value }))}

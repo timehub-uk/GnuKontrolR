@@ -7,6 +7,7 @@ Per-domain IP and country access rules.
   can never be added to a block list.  Any country CIDR overlapping master
   ranges is silently excluded when writing the Traefik config.
 """
+
 import ipaddress
 import logging
 import os
@@ -23,7 +24,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, require_admin
+from app.auth import get_current_user
 from app.database import get_db
 from app.models.domain import Domain
 from app.models.domain_ip_rule import DomainIPRule, DomainCountryBlock
@@ -34,12 +35,13 @@ router = APIRouter(prefix="/api/domains", tags=["access-rules"])
 
 # ── Master IP whitelist — these CIDRs can NEVER be blocked ────────────────────
 _DOCKER_BRIDGE = "172.30.0.0/16"
-_LOOPBACK      = "127.0.0.0/8"
+_LOOPBACK = "127.0.0.0/8"
+
 
 def _master_networks() -> list[ipaddress.IPv4Network]:
     nets = [
         ipaddress.ip_network(_DOCKER_BRIDGE, strict=False),
-        ipaddress.ip_network(_LOOPBACK,      strict=False),
+        ipaddress.ip_network(_LOOPBACK, strict=False),
     ]
     ext = os.environ.get("SERVER_IP", "").strip()
     if ext:
@@ -74,9 +76,7 @@ def _filter_cidrs(raw_cidrs: list[str]) -> list[str]:
 
 
 # ── Traefik dynamic config path ───────────────────────────────────────────────
-_TRAEFIK_DYNAMIC_DIR = Path(
-    os.environ.get("TRAEFIK_DYNAMIC_DIR", "/app/traefik_dynamic")
-)
+_TRAEFIK_DYNAMIC_DIR = Path(os.environ.get("TRAEFIK_DYNAMIC_DIR", "/app/traefik_dynamic"))
 
 
 def _traefik_slug(domain_name: str) -> str:
@@ -89,9 +89,9 @@ def _write_traefik_config(domain_name: str, deny_cidrs: list[str]) -> None:
     Traefik's file provider watches the directory and picks up changes live.
     """
     _TRAEFIK_DYNAMIC_DIR.mkdir(parents=True, exist_ok=True)
-    slug       = _traefik_slug(domain_name)
-    cfg_path   = _TRAEFIK_DYNAMIC_DIR / f"domain-{slug}-access.yml"
-    mw_name    = f"{slug}-ipblock"
+    slug = _traefik_slug(domain_name)
+    cfg_path = _TRAEFIK_DYNAMIC_DIR / f"domain-{slug}-access.yml"
+    mw_name = f"{slug}-ipblock"
 
     filtered = _filter_cidrs(deny_cidrs)
 
@@ -122,8 +122,9 @@ def _write_traefik_config(domain_name: str, deny_cidrs: list[str]) -> None:
 
 # ── Country CIDR cache (in-process, keyed by country code) ───────────────────
 _CIDR_CACHE: dict[str, tuple[list[str], datetime]] = {}
-_CIDR_LOCK  = asyncio.Lock()
-_CIDR_TTL   = timedelta(hours=24)
+_CIDR_LOCK = asyncio.Lock()
+_CIDR_TTL = timedelta(hours=24)
+
 
 async def _fetch_country_cidrs(cc: str, db: Optional[AsyncSession] = None) -> list[str]:
     """Return CIDRs for *cc*.
@@ -143,9 +144,8 @@ async def _fetch_country_cidrs(cc: str, db: Optional[AsyncSession] = None) -> li
         try:
             from app.models.country_data import CountryData
             from sqlalchemy import select as _sel
-            row = (await db.execute(
-                _sel(CountryData).where(CountryData.country_code == cc)
-            )).scalar_one_or_none()
+
+            row = (await db.execute(_sel(CountryData).where(CountryData.country_code == cc))).scalar_one_or_none()
             if row and row.cidrs:
                 cidrs = [c for c in row.cidrs.splitlines() if c.strip()]
                 async with _CIDR_LOCK:
@@ -171,91 +171,171 @@ async def _fetch_country_cidrs(cc: str, db: Optional[AsyncSession] = None) -> li
 
 # ── ISO 3166-1 country list ───────────────────────────────────────────────────
 COUNTRIES: list[dict] = [
-    {"code": "AF", "name": "Afghanistan"}, {"code": "AL", "name": "Albania"},
-    {"code": "DZ", "name": "Algeria"}, {"code": "AO", "name": "Angola"},
-    {"code": "AR", "name": "Argentina"}, {"code": "AM", "name": "Armenia"},
-    {"code": "AU", "name": "Australia"}, {"code": "AT", "name": "Austria"},
-    {"code": "AZ", "name": "Azerbaijan"}, {"code": "BH", "name": "Bahrain"},
-    {"code": "BD", "name": "Bangladesh"}, {"code": "BY", "name": "Belarus"},
-    {"code": "BE", "name": "Belgium"}, {"code": "BZ", "name": "Belize"},
-    {"code": "BJ", "name": "Benin"}, {"code": "BO", "name": "Bolivia"},
-    {"code": "BA", "name": "Bosnia and Herzegovina"}, {"code": "BW", "name": "Botswana"},
-    {"code": "BR", "name": "Brazil"}, {"code": "BN", "name": "Brunei"},
-    {"code": "BG", "name": "Bulgaria"}, {"code": "BF", "name": "Burkina Faso"},
-    {"code": "BI", "name": "Burundi"}, {"code": "KH", "name": "Cambodia"},
-    {"code": "CM", "name": "Cameroon"}, {"code": "CA", "name": "Canada"},
-    {"code": "CF", "name": "Central African Republic"}, {"code": "TD", "name": "Chad"},
-    {"code": "CL", "name": "Chile"}, {"code": "CN", "name": "China"},
-    {"code": "CO", "name": "Colombia"}, {"code": "CD", "name": "Congo (DRC)"},
-    {"code": "CG", "name": "Congo (Republic)"}, {"code": "CR", "name": "Costa Rica"},
-    {"code": "CI", "name": "Cote d'Ivoire"}, {"code": "HR", "name": "Croatia"},
-    {"code": "CU", "name": "Cuba"}, {"code": "CY", "name": "Cyprus"},
-    {"code": "CZ", "name": "Czech Republic"}, {"code": "DK", "name": "Denmark"},
-    {"code": "DJ", "name": "Djibouti"}, {"code": "DO", "name": "Dominican Republic"},
-    {"code": "EC", "name": "Ecuador"}, {"code": "EG", "name": "Egypt"},
-    {"code": "SV", "name": "El Salvador"}, {"code": "GQ", "name": "Equatorial Guinea"},
-    {"code": "ER", "name": "Eritrea"}, {"code": "EE", "name": "Estonia"},
-    {"code": "ET", "name": "Ethiopia"}, {"code": "FI", "name": "Finland"},
-    {"code": "FR", "name": "France"}, {"code": "GA", "name": "Gabon"},
-    {"code": "GE", "name": "Georgia"}, {"code": "DE", "name": "Germany"},
-    {"code": "GH", "name": "Ghana"}, {"code": "GR", "name": "Greece"},
-    {"code": "GT", "name": "Guatemala"}, {"code": "GN", "name": "Guinea"},
-    {"code": "GW", "name": "Guinea-Bissau"}, {"code": "HT", "name": "Haiti"},
-    {"code": "HN", "name": "Honduras"}, {"code": "HK", "name": "Hong Kong"},
-    {"code": "HU", "name": "Hungary"}, {"code": "IN", "name": "India"},
-    {"code": "ID", "name": "Indonesia"}, {"code": "IR", "name": "Iran"},
-    {"code": "IQ", "name": "Iraq"}, {"code": "IE", "name": "Ireland"},
-    {"code": "IL", "name": "Israel"}, {"code": "IT", "name": "Italy"},
-    {"code": "JM", "name": "Jamaica"}, {"code": "JP", "name": "Japan"},
-    {"code": "JO", "name": "Jordan"}, {"code": "KZ", "name": "Kazakhstan"},
-    {"code": "KE", "name": "Kenya"}, {"code": "KW", "name": "Kuwait"},
-    {"code": "KG", "name": "Kyrgyzstan"}, {"code": "LA", "name": "Laos"},
-    {"code": "LV", "name": "Latvia"}, {"code": "LB", "name": "Lebanon"},
-    {"code": "LY", "name": "Libya"}, {"code": "LT", "name": "Lithuania"},
-    {"code": "LU", "name": "Luxembourg"}, {"code": "MK", "name": "North Macedonia"},
-    {"code": "MG", "name": "Madagascar"}, {"code": "MW", "name": "Malawi"},
-    {"code": "MY", "name": "Malaysia"}, {"code": "MV", "name": "Maldives"},
-    {"code": "ML", "name": "Mali"}, {"code": "MT", "name": "Malta"},
-    {"code": "MR", "name": "Mauritania"}, {"code": "MX", "name": "Mexico"},
-    {"code": "MD", "name": "Moldova"}, {"code": "MN", "name": "Mongolia"},
-    {"code": "ME", "name": "Montenegro"}, {"code": "MA", "name": "Morocco"},
-    {"code": "MZ", "name": "Mozambique"}, {"code": "MM", "name": "Myanmar"},
-    {"code": "NA", "name": "Namibia"}, {"code": "NP", "name": "Nepal"},
-    {"code": "NL", "name": "Netherlands"}, {"code": "NZ", "name": "New Zealand"},
-    {"code": "NI", "name": "Nicaragua"}, {"code": "NE", "name": "Niger"},
-    {"code": "NG", "name": "Nigeria"}, {"code": "KP", "name": "North Korea"},
-    {"code": "NO", "name": "Norway"}, {"code": "OM", "name": "Oman"},
-    {"code": "PK", "name": "Pakistan"}, {"code": "PS", "name": "Palestine"},
-    {"code": "PA", "name": "Panama"}, {"code": "PG", "name": "Papua New Guinea"},
-    {"code": "PY", "name": "Paraguay"}, {"code": "PE", "name": "Peru"},
-    {"code": "PH", "name": "Philippines"}, {"code": "PL", "name": "Poland"},
-    {"code": "PT", "name": "Portugal"}, {"code": "QA", "name": "Qatar"},
-    {"code": "RO", "name": "Romania"}, {"code": "RU", "name": "Russia"},
-    {"code": "RW", "name": "Rwanda"}, {"code": "SA", "name": "Saudi Arabia"},
-    {"code": "SN", "name": "Senegal"}, {"code": "RS", "name": "Serbia"},
-    {"code": "SL", "name": "Sierra Leone"}, {"code": "SG", "name": "Singapore"},
-    {"code": "SK", "name": "Slovakia"}, {"code": "SI", "name": "Slovenia"},
-    {"code": "SO", "name": "Somalia"}, {"code": "ZA", "name": "South Africa"},
-    {"code": "KR", "name": "South Korea"}, {"code": "SS", "name": "South Sudan"},
-    {"code": "ES", "name": "Spain"}, {"code": "LK", "name": "Sri Lanka"},
-    {"code": "SD", "name": "Sudan"}, {"code": "SE", "name": "Sweden"},
-    {"code": "CH", "name": "Switzerland"}, {"code": "SY", "name": "Syria"},
-    {"code": "TW", "name": "Taiwan"}, {"code": "TJ", "name": "Tajikistan"},
-    {"code": "TZ", "name": "Tanzania"}, {"code": "TH", "name": "Thailand"},
-    {"code": "TG", "name": "Togo"}, {"code": "TN", "name": "Tunisia"},
-    {"code": "TR", "name": "Turkey"}, {"code": "TM", "name": "Turkmenistan"},
-    {"code": "UG", "name": "Uganda"}, {"code": "UA", "name": "Ukraine"},
-    {"code": "AE", "name": "United Arab Emirates"}, {"code": "GB", "name": "United Kingdom"},
-    {"code": "US", "name": "United States"}, {"code": "UY", "name": "Uruguay"},
-    {"code": "UZ", "name": "Uzbekistan"}, {"code": "VE", "name": "Venezuela"},
-    {"code": "VN", "name": "Vietnam"}, {"code": "YE", "name": "Yemen"},
-    {"code": "ZM", "name": "Zambia"}, {"code": "ZW", "name": "Zimbabwe"},
+    {"code": "AF", "name": "Afghanistan"},
+    {"code": "AL", "name": "Albania"},
+    {"code": "DZ", "name": "Algeria"},
+    {"code": "AO", "name": "Angola"},
+    {"code": "AR", "name": "Argentina"},
+    {"code": "AM", "name": "Armenia"},
+    {"code": "AU", "name": "Australia"},
+    {"code": "AT", "name": "Austria"},
+    {"code": "AZ", "name": "Azerbaijan"},
+    {"code": "BH", "name": "Bahrain"},
+    {"code": "BD", "name": "Bangladesh"},
+    {"code": "BY", "name": "Belarus"},
+    {"code": "BE", "name": "Belgium"},
+    {"code": "BZ", "name": "Belize"},
+    {"code": "BJ", "name": "Benin"},
+    {"code": "BO", "name": "Bolivia"},
+    {"code": "BA", "name": "Bosnia and Herzegovina"},
+    {"code": "BW", "name": "Botswana"},
+    {"code": "BR", "name": "Brazil"},
+    {"code": "BN", "name": "Brunei"},
+    {"code": "BG", "name": "Bulgaria"},
+    {"code": "BF", "name": "Burkina Faso"},
+    {"code": "BI", "name": "Burundi"},
+    {"code": "KH", "name": "Cambodia"},
+    {"code": "CM", "name": "Cameroon"},
+    {"code": "CA", "name": "Canada"},
+    {"code": "CF", "name": "Central African Republic"},
+    {"code": "TD", "name": "Chad"},
+    {"code": "CL", "name": "Chile"},
+    {"code": "CN", "name": "China"},
+    {"code": "CO", "name": "Colombia"},
+    {"code": "CD", "name": "Congo (DRC)"},
+    {"code": "CG", "name": "Congo (Republic)"},
+    {"code": "CR", "name": "Costa Rica"},
+    {"code": "CI", "name": "Cote d'Ivoire"},
+    {"code": "HR", "name": "Croatia"},
+    {"code": "CU", "name": "Cuba"},
+    {"code": "CY", "name": "Cyprus"},
+    {"code": "CZ", "name": "Czech Republic"},
+    {"code": "DK", "name": "Denmark"},
+    {"code": "DJ", "name": "Djibouti"},
+    {"code": "DO", "name": "Dominican Republic"},
+    {"code": "EC", "name": "Ecuador"},
+    {"code": "EG", "name": "Egypt"},
+    {"code": "SV", "name": "El Salvador"},
+    {"code": "GQ", "name": "Equatorial Guinea"},
+    {"code": "ER", "name": "Eritrea"},
+    {"code": "EE", "name": "Estonia"},
+    {"code": "ET", "name": "Ethiopia"},
+    {"code": "FI", "name": "Finland"},
+    {"code": "FR", "name": "France"},
+    {"code": "GA", "name": "Gabon"},
+    {"code": "GE", "name": "Georgia"},
+    {"code": "DE", "name": "Germany"},
+    {"code": "GH", "name": "Ghana"},
+    {"code": "GR", "name": "Greece"},
+    {"code": "GT", "name": "Guatemala"},
+    {"code": "GN", "name": "Guinea"},
+    {"code": "GW", "name": "Guinea-Bissau"},
+    {"code": "HT", "name": "Haiti"},
+    {"code": "HN", "name": "Honduras"},
+    {"code": "HK", "name": "Hong Kong"},
+    {"code": "HU", "name": "Hungary"},
+    {"code": "IN", "name": "India"},
+    {"code": "ID", "name": "Indonesia"},
+    {"code": "IR", "name": "Iran"},
+    {"code": "IQ", "name": "Iraq"},
+    {"code": "IE", "name": "Ireland"},
+    {"code": "IL", "name": "Israel"},
+    {"code": "IT", "name": "Italy"},
+    {"code": "JM", "name": "Jamaica"},
+    {"code": "JP", "name": "Japan"},
+    {"code": "JO", "name": "Jordan"},
+    {"code": "KZ", "name": "Kazakhstan"},
+    {"code": "KE", "name": "Kenya"},
+    {"code": "KW", "name": "Kuwait"},
+    {"code": "KG", "name": "Kyrgyzstan"},
+    {"code": "LA", "name": "Laos"},
+    {"code": "LV", "name": "Latvia"},
+    {"code": "LB", "name": "Lebanon"},
+    {"code": "LY", "name": "Libya"},
+    {"code": "LT", "name": "Lithuania"},
+    {"code": "LU", "name": "Luxembourg"},
+    {"code": "MK", "name": "North Macedonia"},
+    {"code": "MG", "name": "Madagascar"},
+    {"code": "MW", "name": "Malawi"},
+    {"code": "MY", "name": "Malaysia"},
+    {"code": "MV", "name": "Maldives"},
+    {"code": "ML", "name": "Mali"},
+    {"code": "MT", "name": "Malta"},
+    {"code": "MR", "name": "Mauritania"},
+    {"code": "MX", "name": "Mexico"},
+    {"code": "MD", "name": "Moldova"},
+    {"code": "MN", "name": "Mongolia"},
+    {"code": "ME", "name": "Montenegro"},
+    {"code": "MA", "name": "Morocco"},
+    {"code": "MZ", "name": "Mozambique"},
+    {"code": "MM", "name": "Myanmar"},
+    {"code": "NA", "name": "Namibia"},
+    {"code": "NP", "name": "Nepal"},
+    {"code": "NL", "name": "Netherlands"},
+    {"code": "NZ", "name": "New Zealand"},
+    {"code": "NI", "name": "Nicaragua"},
+    {"code": "NE", "name": "Niger"},
+    {"code": "NG", "name": "Nigeria"},
+    {"code": "KP", "name": "North Korea"},
+    {"code": "NO", "name": "Norway"},
+    {"code": "OM", "name": "Oman"},
+    {"code": "PK", "name": "Pakistan"},
+    {"code": "PS", "name": "Palestine"},
+    {"code": "PA", "name": "Panama"},
+    {"code": "PG", "name": "Papua New Guinea"},
+    {"code": "PY", "name": "Paraguay"},
+    {"code": "PE", "name": "Peru"},
+    {"code": "PH", "name": "Philippines"},
+    {"code": "PL", "name": "Poland"},
+    {"code": "PT", "name": "Portugal"},
+    {"code": "QA", "name": "Qatar"},
+    {"code": "RO", "name": "Romania"},
+    {"code": "RU", "name": "Russia"},
+    {"code": "RW", "name": "Rwanda"},
+    {"code": "SA", "name": "Saudi Arabia"},
+    {"code": "SN", "name": "Senegal"},
+    {"code": "RS", "name": "Serbia"},
+    {"code": "SL", "name": "Sierra Leone"},
+    {"code": "SG", "name": "Singapore"},
+    {"code": "SK", "name": "Slovakia"},
+    {"code": "SI", "name": "Slovenia"},
+    {"code": "SO", "name": "Somalia"},
+    {"code": "ZA", "name": "South Africa"},
+    {"code": "KR", "name": "South Korea"},
+    {"code": "SS", "name": "South Sudan"},
+    {"code": "ES", "name": "Spain"},
+    {"code": "LK", "name": "Sri Lanka"},
+    {"code": "SD", "name": "Sudan"},
+    {"code": "SE", "name": "Sweden"},
+    {"code": "CH", "name": "Switzerland"},
+    {"code": "SY", "name": "Syria"},
+    {"code": "TW", "name": "Taiwan"},
+    {"code": "TJ", "name": "Tajikistan"},
+    {"code": "TZ", "name": "Tanzania"},
+    {"code": "TH", "name": "Thailand"},
+    {"code": "TG", "name": "Togo"},
+    {"code": "TN", "name": "Tunisia"},
+    {"code": "TR", "name": "Turkey"},
+    {"code": "TM", "name": "Turkmenistan"},
+    {"code": "UG", "name": "Uganda"},
+    {"code": "UA", "name": "Ukraine"},
+    {"code": "AE", "name": "United Arab Emirates"},
+    {"code": "GB", "name": "United Kingdom"},
+    {"code": "US", "name": "United States"},
+    {"code": "UY", "name": "Uruguay"},
+    {"code": "UZ", "name": "Uzbekistan"},
+    {"code": "VE", "name": "Venezuela"},
+    {"code": "VN", "name": "Vietnam"},
+    {"code": "YE", "name": "Yemen"},
+    {"code": "ZM", "name": "Zambia"},
+    {"code": "ZW", "name": "Zimbabwe"},
 ]
 
 _COUNTRY_MAP = {c["code"]: c["name"] for c in COUNTRIES}
 
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
+
 
 async def _get_owned_domain(
     domain_id: int,
@@ -274,6 +354,7 @@ async def _get_owned_domain(
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
+
 
 class IPRuleIn(BaseModel):
     ip_cidr: str
@@ -297,6 +378,7 @@ class CountryBlockIn(BaseModel):
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 async def _rebuild_traefik_config(domain: Domain, db: AsyncSession) -> None:
     """Gather all active rules for *domain* and write the Traefik config file."""
@@ -327,6 +409,7 @@ async def _rebuild_traefik_config(domain: Domain, db: AsyncSession) -> None:
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+
 @router.get("/{domain_id}/access-rules")
 async def list_rules(
     domain_id: int,
@@ -335,32 +418,28 @@ async def list_rules(
 ):
     domain = await _get_owned_domain(domain_id, current, db)
 
-    ip_result = await db.execute(
-        select(DomainIPRule).where(DomainIPRule.domain_id == domain.id)
-    )
-    cc_result = await db.execute(
-        select(DomainCountryBlock).where(DomainCountryBlock.domain_id == domain.id)
-    )
+    ip_result = await db.execute(select(DomainIPRule).where(DomainIPRule.domain_id == domain.id))
+    cc_result = await db.execute(select(DomainCountryBlock).where(DomainCountryBlock.domain_id == domain.id))
 
     return {
         "domain": domain.name,
         "ip_rules": [
             {
-                "id":         r.id,
-                "ip_cidr":    r.ip_cidr,
-                "reason":     r.reason,
-                "active":     r.active,
+                "id": r.id,
+                "ip_cidr": r.ip_cidr,
+                "reason": r.reason,
+                "active": r.active,
                 "created_at": r.created_at,
             }
             for r in ip_result.scalars().all()
         ],
         "country_blocks": [
             {
-                "id":           cb.id,
+                "id": cb.id,
                 "country_code": cb.country_code,
                 "country_name": cb.country_name,
-                "active":       cb.active,
-                "created_at":   cb.created_at,
+                "active": cb.active,
+                "created_at": cb.created_at,
             }
             for cb in cc_result.scalars().all()
         ],
@@ -380,11 +459,11 @@ async def add_ip_rule(
     domain = await _get_owned_domain(domain_id, current, db)
 
     rule = DomainIPRule(
-        domain_id  = domain.id,
-        ip_cidr    = body.ip_cidr,
-        reason     = body.reason or "",
-        active     = True,
-        created_by = current.id,
+        domain_id=domain.id,
+        ip_cidr=body.ip_cidr,
+        reason=body.reason or "",
+        active=True,
+        created_by=current.id,
     )
     db.add(rule)
     await db.commit()
@@ -405,7 +484,7 @@ async def delete_ip_rule(
 
     await db.execute(
         delete(DomainIPRule).where(
-            DomainIPRule.id        == rule_id,
+            DomainIPRule.id == rule_id,
             DomainIPRule.domain_id == domain.id,
         )
     )
@@ -429,7 +508,7 @@ async def set_country_block(
 
     result = await db.execute(
         select(DomainCountryBlock).where(
-            DomainCountryBlock.domain_id    == domain.id,
+            DomainCountryBlock.domain_id == domain.id,
             DomainCountryBlock.country_code == country_code,
         )
     )
@@ -440,11 +519,11 @@ async def set_country_block(
         cb.updated = datetime.now(timezone.utc)
     else:
         cb = DomainCountryBlock(
-            domain_id    = domain.id,
-            country_code = country_code,
-            country_name = _COUNTRY_MAP[country_code],
-            active       = body.active,
-            created_by   = current.id,
+            domain_id=domain.id,
+            country_code=country_code,
+            country_name=_COUNTRY_MAP[country_code],
+            active=body.active,
+            created_by=current.id,
         )
         db.add(cb)
 

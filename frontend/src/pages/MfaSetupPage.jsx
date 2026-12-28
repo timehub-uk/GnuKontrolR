@@ -4,7 +4,7 @@ import {
   XCircle, Loader, AlertTriangle, Copy, Download,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '../utils/api';
+import api, { setAccessToken } from '../utils/api';
 
 export default function MfaSetupPage() {
   const [devices, setDevices] = useState([]);
@@ -16,22 +16,6 @@ export default function MfaSetupPage() {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState(null);
   const [recoveryCodes, setRecoveryCodes] = useState(null); // shown after first verify
-  const [expectedCode, setExpectedCode] = useState('');
-
-  useEffect(() => {
-    if (!enrollData) return;
-    setExpectedCode(enrollData.expected_code || '');
-
-    const interval = setInterval(async () => {
-      try {
-        const res = await api.get(`/api/mfa/expected-code/${enrollData.device_id}`);
-        setExpectedCode(res.data.expected_code || '');
-      } catch { /* ignore */ }
-    }, 5000);
-
-    return () => clearInterval(interval);
-  }, [enrollData]);
-
   const loadDevices = async () => {
     try {
       const res = await api.get('/api/mfa/devices');
@@ -49,10 +33,14 @@ export default function MfaSetupPage() {
     setEnrolling(true);
     setError(null);
     try {
-      const res = await api.post('/api/mfa/enroll', { device_name: deviceName || 'Authenticator App' });
+      const res = await api.post('/api/mfa/enroll', null, {
+        params: { device_name: deviceName.trim() || 'Authenticator App' },
+      });
       setEnrollData(res.data);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to start enrollment.');
+    } finally {
+      setEnrolling(false);
     }
   };
 
@@ -65,6 +53,7 @@ export default function MfaSetupPage() {
         device_id: enrollData.device_id,
         code: verifyCode.trim(),
       });
+      setAccessToken(res.data.access_token);
       toast.success('MFA device enrolled successfully');
       if (res.data?.recovery_codes?.length) {
         setRecoveryCodes(res.data.recovery_codes);
@@ -173,6 +162,7 @@ export default function MfaSetupPage() {
               </div>
               <button
                 onClick={() => removeDevice(d.id)}
+                aria-label={`Remove ${d.device_name}`}
                 className="p-2 rounded-lg hover:bg-error/10 text-ink-muted hover:text-error transition-colors"
               >
                 <Trash2 size={16} />
@@ -198,8 +188,9 @@ export default function MfaSetupPage() {
         <div className="bg-panel-card border border-panel-subtle rounded-xl p-5 space-y-4">
           <h2 className="text-sm font-semibold text-ink-primary">Add New Device</h2>
           <div>
-            <label className="block text-xs text-ink-muted mb-1">Device Name (optional)</label>
+            <label htmlFor="mfa-device" className="block text-xs text-ink-muted mb-1">Device Name (optional)</label>
             <input
+              id="mfa-device"
               type="text"
               value={deviceName}
               onChange={(e) => setDeviceName(e.target.value)}
@@ -255,6 +246,7 @@ export default function MfaSetupPage() {
                     navigator.clipboard.writeText(enrollData.secret);
                     toast.success('Secret key copied');
                   }}
+                  aria-label="Copy secret key"
                   className="p-2 rounded-lg hover:bg-panel-hover text-ink-muted hover:text-ink-primary"
                 >
                   <Copy size={16} />
@@ -265,15 +257,11 @@ export default function MfaSetupPage() {
 
           {/* Verification Code */}
           <div className="space-y-2">
-            <label className="block text-xs text-ink-muted">
-              Verification Code{' '}
-              {expectedCode && (
-                <span className="text-[10px] text-brand-light font-mono select-all ml-1.5">
-                  (expected code {expectedCode})
-                </span>
-              )}
-            </label>
+            <label htmlFor="mfa-code" className="block text-xs text-ink-muted">Verification Code</label>
             <input
+              id="mfa-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
               type="text"
               value={verifyCode}
               onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}

@@ -242,9 +242,9 @@ const MENU = [
         details: 'Install popular web applications with a single click — WordPress, Joomla, Drupal, Magento and more. Each install is automatically configured for your domain and secured out of the box.',
       },
       {
-        to: '/terminal', icon: IconTerminal, label: 'Terminal',
-        description: 'SSH terminal access in the browser.',
-        details: 'Full in-browser SSH terminal connected to your hosting container. Run shell commands, use editors like nano or vim, manage cron jobs, and debug issues without needing a local SSH client.',
+        to: '/terminal', icon: IconTerminal, label: 'Terminal', superadminOnly: true,
+        description: 'Command line of the panel in the browser.',
+        details: 'A shell inside the panel container, for maintenance by a superadmin. To work inside a hosted site, connect to that site over SSH instead.',
       },
       {
         to: '/logs', icon: IconLogs, label: 'Logs',
@@ -453,8 +453,8 @@ function SubItem({ to, icon: Icon, label, description, details, accent, onShowCa
 
 // ── Category card ─────────────────────────────────────────────────────────────
 
-function CategoryCard({ category, color, accent, icon: CatIcon, items, isAdmin, onShowCard }) {
-  const visible = items.filter(i => !i.adminOnly || isAdmin);
+function CategoryCard({ category, color, accent, icon: CatIcon, items, isAdmin, isSuperadmin, onShowCard }) {
+  const visible = items.filter(i => (!i.adminOnly || isAdmin) && (!i.superadminOnly || isSuperadmin));
   if (!visible.length) return null;
 
   return (
@@ -474,13 +474,13 @@ function CategoryCard({ category, color, accent, icon: CatIcon, items, isAdmin, 
 
 // ── Quick links bar ───────────────────────────────────────────────────────────
 
-function QuickLinks({ isAdmin }) {
+function QuickLinks({ isAdmin, isSuperadmin }) {
   const navigate = useNavigate();
   const links = [
     { to: '/',           icon: IconDashboard, label: 'Dashboard' },
     { to: '/domains',    icon: IconGlobe,     label: 'Domains'   },
     { to: '/security',   icon: IconShield,    label: 'Security'  },
-    { to: '/terminal',   icon: IconTerminal,  label: 'Terminal'  },
+    ...(isSuperadmin ? [{ to: '/terminal', icon: IconTerminal, label: 'Terminal' }] : []),
     ...(isAdmin ? [{ to: '/users', icon: IconUsers, label: 'Users' }] : []),
     { to: '/settings',   icon: IconSettings,  label: 'Settings'  },
   ];
@@ -505,6 +505,7 @@ export default function MenuPage() {
   const { user }  = useAuth();
   const navigate  = useNavigate();
   const isAdmin   = ['superadmin', 'admin'].includes(user?.role);
+  const isSuperadmin = user?.role === 'superadmin';
 
   // Info-card state lifted here so it renders above all content
   const [cardItem,    setCardItem]    = useState(null);
@@ -544,7 +545,7 @@ export default function MenuPage() {
       </div>
 
       {/* Quick links */}
-      <QuickLinks isAdmin={isAdmin} />
+      <QuickLinks isAdmin={isAdmin} isSuperadmin={isSuperadmin} />
 
       {/* Hint */}
       <p className="text-xs text-gray-600 italic">
@@ -558,6 +559,7 @@ export default function MenuPage() {
             key={group.category}
             {...group}
             isAdmin={isAdmin}
+            isSuperadmin={isSuperadmin}
             onShowCard={showCard}
           />
         ))}

@@ -11,6 +11,8 @@
  *   feed.close();
  */
 
+import { renewSession } from './api';
+
 const MIN_RETRY_MS  = 1_000;
 const MAX_RETRY_MS  = 30_000;
 const BACKOFF_MULT  = 1.8;
@@ -21,17 +23,15 @@ const BACKOFF_MULT  = 1.8;
  * @param {object}   [opts]
  * @param {function} [opts.onError]   — called when connection errors
  * @param {function} [opts.onOpen]    — called when connection opens/re-opens
- * @param {string}   [opts.token]     — if set, appended as ?token=… query param
  */
-export function createSSE(path, onMessage, { onError, onOpen, token } = {}) {
+export function createSSE(path, onMessage, { onError, onOpen } = {}) {
   let es;
   let retryMs  = MIN_RETRY_MS;
   let timer    = null;
   let closed   = false;
 
   function buildUrl() {
-    const base = `${path}${path.includes('?') ? '&' : '?'}_t=${Date.now()}`;
-    return token ? `${base}&token=${encodeURIComponent(token)}` : base;
+    return `${path}${path.includes('?') ? '&' : '?'}_t=${Date.now()}`;
   }
 
   function connect() {
@@ -57,7 +57,8 @@ export function createSSE(path, onMessage, { onError, onOpen, token } = {}) {
       es.close();
       onError?.();
       if (closed) return;
-      timer = setTimeout(() => {
+      timer = setTimeout(async () => {
+        await renewSession();   // the session cookie may have run out
         retryMs = Math.min(retryMs * BACKOFF_MULT, MAX_RETRY_MS);
         connect();
       }, retryMs);

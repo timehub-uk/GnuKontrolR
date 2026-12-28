@@ -19,6 +19,8 @@ build/
 
 # Secrets — never commit
 .env
+.env.*
+!.env.example
 *.key
 *.pem
 *.crt
@@ -26,7 +28,13 @@ acme.json
 /data/
 
 # Docker
+docker-compose.override.yml
 .dockerignore
+
+# Written by the panel at run time
+docker/traefik/dynamic/domain-*.yml
+docker/traefik/dynamic/acme_*.yml
+/backups/
 
 # IDE / OS
 .DS_Store

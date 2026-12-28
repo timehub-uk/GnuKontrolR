@@ -39,7 +39,6 @@ export function invalidatePrefix(prefix) {
 export function useCachedFetch(url, cacheKey, { ttl = 60_000, transform = null } = {}) {
   const key     = cacheKey || url;
   const cached  = getCached(key);
-  const isStale = !cached || (Date.now() - cached.fetchedAt) > ttl;
 
   const [data,    setData]    = useState(cached?.data ?? null);
   const [loading, setLoading] = useState(!cached);

@@ -11,7 +11,11 @@ Per-service configuration files for the GnuKontrolR stack.
 | `mysql/` | MySQL initialisation SQL — creates the `webpanel` schema |
 | `powerdns/` | PowerDNS config — SQLite backend, API, DNS settings |
 | `postfix/` | Postfix outbound SMTP — configured via environment variables |
-| `dovecot/` | Dovecot IMAP/POP3 — configured via environment variables |
+| `dovecot/` | Dovecot IMAP/POP3 — `panel.conf` |
+| `opendkim/` | Signs outgoing mail with each domain's key |
+| `localdns/` | Internal resolver for the containers |
+| `mediadump/` | Media Dump, local only and behind a password |
+| `docker-api-proxy/` | Allowlist in front of the Docker API |
 | `prometheus/` | Prometheus scrape config — panel API, node-exporter, cAdvisor |
 | `grafana/` | Grafana provisioning — datasource (Prometheus) + dashboards |
 
@@ -23,7 +27,7 @@ One container per domain is created by the panel on demand.
 **Pre-installed per container:**
 - PHP-FPM 8.2 with common extensions (GD, PDO, ZIP, intl, opcache…)
 - Nginx (default), Apache2, Lighttpd (switchable via supervisor)
-- Node.js 20 + PM2 (optional, disabled by default)
+- Node.js 20 + PM2 (optional)
 - SQLite3, Composer, WP-CLI
 - OpenSSH server (SFTP/SSH chroot to public_html only)
 - Container internal API on port 9000 (Flask, TLS, token-authenticated)

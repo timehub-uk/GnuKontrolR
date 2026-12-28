@@ -14,6 +14,7 @@ Vault layout:
   ├── ssh/                    # SSH keypair
   └── dkim/                   # DKIM signing keys
 """
+
 import os
 import json
 import logging
@@ -26,8 +27,8 @@ logger = logging.getLogger(__name__)
 VAULT_ROOT = Path(os.environ.get("SECRETS_VAULT", "/run/secrets"))
 
 INSTALL_ID_PATH = VAULT_ROOT / "install.id"
-MANIFEST_PATH   = VAULT_ROOT / "secrets.json"
-MAIN_ENV_PATH   = VAULT_ROOT / "env" / "main.env"
+MANIFEST_PATH = VAULT_ROOT / "secrets.json"
+MAIN_ENV_PATH = VAULT_ROOT / "env" / "main.env"
 
 
 # ── Vault status ─────────────────────────────────────────────────────────────
@@ -120,11 +121,11 @@ def vault_summary() -> Dict[str, Any]:
             total_files += 1
 
     return {
-        "status":         "mounted",
-        "path":           str(VAULT_ROOT),
-        "install_uuid":   uuid,
-        "secret_count":   total_files,
-        "categories":     categories,
+        "status": "mounted",
+        "path": str(VAULT_ROOT),
+        "install_uuid": uuid,
+        "secret_count": total_files,
+        "categories": categories,
         "manifest_version": manifest.get("version") if manifest else None,
         "services_mapped": list(manifest.get("services", {}).keys()) if manifest else [],
     }

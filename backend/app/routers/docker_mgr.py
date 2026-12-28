@@ -1,58 +1,74 @@
 """Docker container management — one isolated container per domain."""
+
 import asyncio
+import errno
+import logging
 import os
 import random
 import secrets
 import re
 import socket
 import subprocess
-import json
 import httpx
+from app.access import get_domain_for_user, require_domain_access
 from app.http_client import panel_client
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.auth import require_admin, get_current_user
 from app.database import get_db
+from app.background import spawn
 from app.dns_helper import deprovision_domain_dns, provision_domain_dns
 from app.models.container_port import ContainerPort
 from app.models.domain import Domain
 from app.models.user import User, Role
+from app.site_container import (
+    ensure_db_credentials,
+    persistent_mounts,
+    site_container_name,
+    site_env,
+    site_volumes,
+)
 from app.docker_client import (
-    list_images, list_containers as dc_list_containers,
-    inspect_container, create_container, start_container,
-    stop_container, restart_container, pause_container, unpause_container,
-    kill_container, remove_container, container_logs as dc_container_logs,
-    container_stats as dc_container_stats, all_containers_stats,
+    list_images,
+    list_containers as dc_list_containers,
+    inspect_container,
+    create_container,
+    start_container,
+    stop_container,
+    restart_container,
+    pause_container,
+    unpause_container,
+    kill_container,
+    remove_container,
+    container_logs as dc_container_logs,
+    container_stats as dc_container_stats,
+    all_containers_stats,
+    exec_run,
 )
 
-# Redis URL as passed to customer containers — reads from the same env var
-# the panel itself uses, so they always share the correct credentials.
-_REDIS_URL             = os.environ.get("REDIS_URL", "redis://redis:6379/0")
-_CONTAINER_API_TOKEN   = os.environ.get("CONTAINER_API_TOKEN", "")
-_MYSQL_PASSWORD        = os.environ.get("MYSQL_PASSWORD", "")
+log = logging.getLogger("webpanel")
 
 # ── Panel SSH keypair ─────────────────────────────────────────────────────────
 # The panel service has its own ECDSA keypair stored on the host.
 # On first run it is auto-generated. The public key is injected into every
 # domain container so the panel service can SSH in as gnukontrolr-admin.
-_PANEL_KEY_DIR  = "/var/webpanel/panel_ssh"
+_PANEL_KEY_DIR = "/var/webpanel/panel_ssh"
 _PANEL_KEY_FILE = f"{_PANEL_KEY_DIR}/id_ecdsa"
 _PANEL_PUB_FILE = f"{_PANEL_KEY_DIR}/id_ecdsa.pub"
 
 
 def _ensure_panel_ssh_key() -> str:
     """Generate the panel's ECDSA keypair on first call. Return the public key."""
-    import stat
     os.makedirs(_PANEL_KEY_DIR, mode=0o700, exist_ok=True)
     if not os.path.exists(_PANEL_KEY_FILE):
         subprocess.run(
-            ["ssh-keygen", "-t", "ecdsa", "-b", "521",
-             "-f", _PANEL_KEY_FILE, "-N", "", "-C", "gnukontrolr-panel"],
-            check=True, capture_output=True,
+            ["ssh-keygen", "-t", "ecdsa", "-b", "521", "-f", _PANEL_KEY_FILE, "-N", "", "-C", "gnukontrolr-panel"],
+            check=True,
+            capture_output=True,
         )
         os.chmod(_PANEL_KEY_FILE, 0o600)
     with open(_PANEL_PUB_FILE) as fh:
@@ -75,6 +91,7 @@ async def _inject_panel_ssh_key(domain: str, token: str | None = None) -> bool:
     # Resolve token from DB if not provided
     if not token:
         from app.database import AsyncSessionLocal as _AsyncSessionLocal
+
         async with _AsyncSessionLocal() as _db:
             _result = await _db.execute(select(Domain).where(Domain.name == domain))
             _dom = _result.scalar_one_or_none()
@@ -83,12 +100,9 @@ async def _inject_panel_ssh_key(domain: str, token: str | None = None) -> bool:
 
     url = _container_api_url_direct(domain, "/admin/ssh-key")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    # NOTE: Do NOT use panel_client() here — it HMAC-signs requests with the
-    # global CONTAINER_API_TOKEN env var, while the container verifies against
-    # its per-domain token. Use a plain AsyncClient with the per-domain token.
     for attempt in range(6):  # container may still be initialising
         try:
-            async with httpx.AsyncClient(timeout=10, verify=False) as client:
+            async with panel_client(timeout=10, verify=False) as client:
                 r = await client.post(url, json={"public_key": pub_key}, headers=headers)
                 if r.status_code == 200:
                     return True
@@ -98,17 +112,25 @@ async def _inject_panel_ssh_key(domain: str, token: str | None = None) -> bool:
     return False
 
 
+def _site_auth(row: Domain) -> dict[str, str]:
+    """Authorization header for a site's container API (each site has its own token)."""
+    if not row.container_api_token:
+        raise HTTPException(503, "This site has no API token yet. Recreate its container first.")
+    return {"Authorization": f"Bearer {row.container_api_token}"}
+
+
 def _container_api_url_direct(domain: str, path: str) -> str:
     name = container_name(domain)
     return f"https://{name}:9000{path}"
 
+
 router = APIRouter(prefix="/api/docker", tags=["docker"])
 
-NETWORK_NAME      = "webpanel_net"
-NGINX_PROXY       = "webpanel_proxy"
-PHP_IMAGE_PREFIX  = "webpanel/php-site"
-SUPPORTED_PHP     = {"8.1", "8.2", "8.3"}
-DEFAULT_PHP       = "8.2"
+NETWORK_NAME = "webpanel_net"
+NGINX_PROXY = "webpanel_proxy"
+PHP_IMAGE_PREFIX = "webpanel/php-site"
+SUPPORTED_PHP = {"8.1", "8.2", "8.3", "8.4"}
+DEFAULT_PHP = "8.2"
 
 # Shared read-only marketplace app cache mounted into every site container.
 # Panel downloads/manages this; containers read from it without needing internet.
@@ -117,43 +139,34 @@ APP_CACHE_HOST_DIR = "/var/webpanel/app-cache"
 # ── Per-service port ranges (unique host ports, never shared across containers)
 # Container API (port 9000) is INTERNAL ONLY — never mapped to the host.
 PORT_RANGES = {
-    "ssh":       (10200, 14999),   # SFTP / SSH access
-    "node":      (15000, 19999),   # Node.js direct access (optional expose)
-    "websocket": (20000, 24999),   # WebSocket direct (optional)
+    "ssh": (10200, 14999),  # SFTP / SSH access
+    "node": (15000, 19999),  # Node.js direct access (optional expose)
+    "websocket": (20000, 24999),  # WebSocket direct (optional)
 }
 
 
-def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
-    """Run a host command (mkdir, cp, etc.) with arg validation."""
-    for arg in cmd:
-        if not re.match(r"^[a-zA-Z0-9_./\-:={}\[\]\" %*]+$", arg):
-            raise ValueError(f"Dangerous argument in command: {arg}")
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    return r.returncode, r.stdout.strip(), r.stderr.strip()
-
-
 def _port_is_free(port: int) -> bool:
-    """
-    Return True only if the port is not bound by ANY process on the host —
-    not just by our own containers.  Checks both IPv4 and IPv6 to catch
-    dual-stack listeners.  SO_REUSEADDR is intentionally NOT set so we get a
-    real conflict signal even against sockets that are in TIME_WAIT.
+    """Say whether nothing listens on the port, on IPv4 or IPv6.
+
+    The panel runs in a container of its own, so this cannot see programs on the
+    server itself. Docker reports those when it starts the site.
     """
     for family, addr in (
-        (socket.AF_INET,  "127.0.0.1"),
+        (socket.AF_INET, "127.0.0.1"),
         (socket.AF_INET6, "::1"),
     ):
         try:
             with socket.socket(family, socket.SOCK_STREAM) as s:
                 s.bind((addr, port))
-        except OSError:
-            return False   # port already bound
+        except OSError as exc:
+            # Any other error means that this address family is switched off here
+            if exc.errno == errno.EADDRINUSE:
+                return False
     return True
 
 
 def container_name(domain: str) -> str:
-    safe = re.sub(r'[^a-zA-Z0-9_.-]', '_', domain)
-    return "site_" + safe.replace(".", "_").replace("-", "_")
+    return site_container_name(domain)
 
 
 def resolve_container(name_or_domain: str) -> str:
@@ -161,8 +174,8 @@ def resolve_container(name_or_domain: str) -> str:
     If the value already looks like a container name (contains no dots and
     starts with a known prefix, or was passed as a raw container name from
     the list endpoint) return it as-is.  Otherwise treat it as a domain."""
-    if not re.match(r"^[a-zA-Z0-9_.-]+$", name_or_domain):
-        raise ValueError("Invalid container name")
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name_or_domain):
+        raise HTTPException(400, "Invalid container name")
     # Raw container names passed from the list page have no dots and are not
     # domain-like (e.g. "webpanel_api", "site_example_com").
     if "." not in name_or_domain:
@@ -184,7 +197,7 @@ async def _allocate_port(db, domain: str, service: str) -> int:
     # Return existing assignment without touching the DB again
     result = await db.execute(
         select(ContainerPort).where(
-            ContainerPort.domain  == domain,
+            ContainerPort.domain == domain,
             ContainerPort.service == service,
         )
     )
@@ -211,8 +224,7 @@ async def _allocate_port(db, domain: str, service: str) -> int:
         candidates = list(set(range(lo, hi + 1)) - db_taken)
         if not candidates:
             raise RuntimeError(
-                f"Port pool exhausted for service '{service}' "
-                f"(range {lo}-{hi}, all {hi - lo + 1} slots recorded in DB)"
+                f"Port pool exhausted for service '{service}' (range {lo}-{hi}, all {hi - lo + 1} slots recorded in DB)"
             )
         random.shuffle(candidates)
 
@@ -236,22 +248,18 @@ async def _allocate_port(db, domain: str, service: str) -> int:
         db.add(ContainerPort(domain=domain, service=service, host_port=port))
         try:
             await db.commit()
-            return port   # port is now exclusively ours in both DB and OS
+            return port  # port is now exclusively ours in both DB and OS
         except IntegrityError:
             # Another request won the race and took this port between our OS
             # check and our commit.  Roll back and re-query on the next attempt.
             await db.rollback()
 
-    raise RuntimeError(
-        f"Could not allocate unique port for {domain}/{service} after 10 attempts"
-    )
+    raise RuntimeError(f"Could not allocate unique port for {domain}/{service} after 10 attempts")
 
 
 async def _release_ports(db, domain: str):
     """Free all port allocations for a domain on container deletion."""
-    result = await db.execute(
-        select(ContainerPort).where(ContainerPort.domain == domain)
-    )
+    result = await db.execute(select(ContainerPort).where(ContainerPort.domain == domain))
     for row in result.scalars().all():
         await db.delete(row)
     await db.commit()
@@ -259,16 +267,11 @@ async def _release_ports(db, domain: str):
 
 async def _get_ports(db, domain: str) -> dict:
     """Return all port assignments for a domain as {service: host_port}."""
-    result = await db.execute(
-        select(ContainerPort).where(ContainerPort.domain == domain)
-    )
+    result = await db.execute(select(ContainerPort).where(ContainerPort.domain == domain))
     return {row.service: row.host_port for row in result.scalars().all()}
 
 
-_PHP_UPDATE_SCRIPT = os.path.join(
-    os.path.dirname(__file__),
-    "../../../../docker/site-template/check-php-updates.sh"
-)
+_PHP_UPDATE_SCRIPT = os.path.join(os.path.dirname(__file__), "../../../../docker/site-template/check-php-updates.sh")
 
 
 @router.get("/php-versions")
@@ -276,11 +279,14 @@ async def list_php_versions(_=Depends(require_admin)):
     """Return locally built PHP versions and the current SUPPORTED_PHP set."""
     try:
         images = await list_images("webpanel/php-site")
-        local = sorted(set(
-            tag for img in images
-            for tag in img.get("RepoTags", [])
-            if ":" in tag and tag.split(":")[1][0].isdigit()
-        ))
+        local = sorted(
+            set(
+                tag
+                for img in images
+                for tag in img.get("RepoTags", [])
+                if ":" in tag and tag.split(":")[1][0].isdigit()
+            )
+        )
     except Exception:
         local = []
     return {"built": local, "supported": sorted(SUPPORTED_PHP)}
@@ -307,11 +313,11 @@ async def check_php_updates(dry_run: bool = False, _=Depends(require_admin)):
         start_new_session=True,
     )
     return {
-        "ok":    True,
-        "pid":   proc.pid,
-        "log":   "/var/log/gnukontrolr-php-update.log",
+        "ok": True,
+        "pid": proc.pid,
+        "log": "/var/log/gnukontrolr-php-update.log",
         "dry_run": dry_run,
-        "note":  "Build running in background. Poll GET /api/docker/php-versions for results.",
+        "note": "Build running in background. Poll GET /api/docker/php-versions for results.",
     }
 
 
@@ -319,6 +325,7 @@ async def check_php_updates(dry_run: bool = False, _=Depends(require_admin)):
 async def build_php_version(version: str, _=Depends(require_admin)):
     """Force-build a specific PHP version image (e.g. '8.4')."""
     import re
+
     if not re.fullmatch(r"\d{1,3}\.\d{1,3}", version):
         raise HTTPException(400, "Version must be in X.Y format (e.g. 8.4)")
     script = os.path.realpath(_PHP_UPDATE_SCRIPT)
@@ -331,20 +338,25 @@ async def build_php_version(version: str, _=Depends(require_admin)):
         start_new_session=True,
     )
     return {
-        "ok":     True,
-        "pid":    proc.pid,
+        "ok": True,
+        "pid": proc.pid,
         "version": version,
-        "log":    "/var/log/gnukontrolr-php-update.log",
-        "note":   f"Building webpanel/php-site:{version} in background.",
+        "log": "/var/log/gnukontrolr-php-update.log",
+        "note": f"Building webpanel/php-site:{version} in background.",
     }
 
 
 @router.get("/containers")
-async def list_containers(_=Depends(require_admin)):
+async def list_containers(db=Depends(get_db), _=Depends(require_admin)):
+    """Containers of the panel, with the site that each one belongs to."""
+    sites = {container_name(name): (id_, name) for id_, name in await db.execute(select(Domain.id, Domain.name))}
     try:
         containers = await dc_list_containers(all=True, filters={"network": [NETWORK_NAME]})
     except Exception as e:
         raise HTTPException(500, f"Docker error: {e}")
+    for c in containers:
+        c["name"] = c["Names"][0].lstrip("/")
+        c["domain_id"], c["domain"] = sites.get(c["name"], (None, None))
     return containers
 
 
@@ -369,157 +381,197 @@ async def get_container(domain: str, db=Depends(get_db), current: User = Depends
     return {**info, "_port_assignments": ports}
 
 
+async def launch_site_container(
+    db,
+    domain: str,
+    php_version: str,
+    *,
+    owner_email: str = "",
+    web_server: str = "nginx",
+    memory_mb: int = 1024,
+    cpus: float = 0.5,
+    enable_node: bool = False,
+    keep_volumes: dict[str, str] | None = None,
+) -> dict:
+    """Create and start the container for *domain*.
+
+    The site gets its own database login and API token. Shared platform
+    credentials are never passed to it. *keep_volumes* re-attaches the data
+    volumes of the container being replaced.
+    """
+    name = container_name(domain)
+    php_ver = php_version if php_version in SUPPORTED_PHP else DEFAULT_PHP
+    row = await db.scalar(select(Domain).where(Domain.name == domain))
+    if row is None:
+        raise RuntimeError(f"Domain {domain} no longer exists")
+
+    db_name, db_user, db_pass = await ensure_db_credentials(db, domain)
+    await provision_site_database(db_name, db_user, db_pass)
+
+    doc_root = f"/var/webpanel/sites/{domain}/public_html"
+    await asyncio.to_thread(os.makedirs, doc_root, exist_ok=True)
+    await asyncio.to_thread(os.makedirs, APP_CACHE_HOST_DIR, exist_ok=True)
+
+    ssh_port = await _allocate_port(db, domain, "ssh")
+    node_port = await _allocate_port(db, domain, "node") if enable_node else None
+    port_bindings = {"22/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(ssh_port)}]}
+    exposed_ports = {"22/tcp": {}, "9000/tcp": {}}  # 9000 = container API, never published
+    if node_port:
+        port_bindings["3000/tcp"] = [{"HostIp": "127.0.0.1", "HostPort": str(node_port)}]
+        exposed_ports["3000/tcp"] = {}
+
+    token = secrets.token_urlsafe(32)
+    await create_container(
+        name=name,
+        image=f"{PHP_IMAGE_PREFIX}:{php_ver}",
+        network=NETWORK_NAME,
+        env=site_env(domain, db_name, db_user, db_pass, token, web_server),
+        # The database name has a random part. Row numbers can be used again after a site is
+        # deleted, and a new owner of the name would then get the old volumes.
+        volumes=site_volumes(f"site_{db_name}", doc_root, APP_CACHE_HOST_DIR, keep_volumes),
+        labels={
+            "traefik.enable": "true",
+            f"traefik.http.routers.{name}.rule": f"Host(`{domain}`) || Host(`www.{domain}`)",
+            f"traefik.http.routers.{name}.tls": "true",
+            f"traefik.http.routers.{name}.tls.certresolver": "le",
+            # Without this Traefik sends visitors to the lowest port, which is SSH
+            f"traefik.http.services.{name}.loadbalancer.server.port": "80",
+            "gnukontrolr.acme_email": owner_email or "unset",
+        },
+        port_bindings=port_bindings,
+        exposed_ports=exposed_ports,
+        mem_limit=f"{memory_mb}m",
+        cpus=cpus,
+        tmpfs={"/tmp": "rw,size=256m", "/var/run": "rw,size=16m"},
+        host_config={"RestartPolicy": {"Name": "unless-stopped"}},
+    )
+    # Save the token only once the container that uses it exists.
+    row.container_api_token = token
+    await db.commit()
+    await start_container(name)
+    return {
+        "container": name,
+        "php": php_ver,
+        "token": token,
+        "ssh_port": ssh_port,
+        "db_name": db_name,
+        "db_user": db_user,
+        "db_pass": db_pass,
+    }
+
+
+async def provision_site_database(db_name: str, db_user: str, db_pass: str) -> None:
+    """Create the site's schema and a login limited to it on the shared MySQL server."""
+    if not all(re.fullmatch(r"[A-Za-z0-9_]+", v) for v in (db_name, db_user)) or not re.fullmatch(
+        r"[A-Za-z0-9_-]+", db_pass
+    ):
+        raise ValueError("Unexpected characters in database credentials")
+    root_pw = os.environ.get("MYSQL_ROOT_PASSWORD", "")
+    # "_" is a wildcard in GRANT, so escape it to keep the grant to this schema only.
+    pattern = db_name.replace("_", "\\_")
+    sql = (
+        f"CREATE DATABASE IF NOT EXISTS `{db_name}`; "
+        f"CREATE USER IF NOT EXISTS '{db_user}'@'%' IDENTIFIED BY '{db_pass}'; "
+        f"ALTER USER '{db_user}'@'%' IDENTIFIED BY '{db_pass}'; "
+        f"GRANT ALL PRIVILEGES ON `{pattern}`.* TO '{db_user}'@'%'; "
+        "FLUSH PRIVILEGES;"
+    )
+    try:
+        # MYSQL_PWD keeps the root password off the command line.
+        rc, out = await exec_run(
+            "webpanel_mysql",
+            ["mysql", "-uroot", "-e", sql],
+            env={"MYSQL_PWD": root_pw},
+        )
+        if rc != 0:
+            log.warning("MySQL setup for %s exited with %s", db_name, rc)
+    except Exception as exc:
+        log.warning("Could not set up the MySQL database for %s: %s", db_name, exc)
+
+
+async def remove_site_container(domain: str) -> dict[str, str]:
+    """Stop and remove a site's container. Returns its data volumes, which are kept."""
+    name = container_name(domain)
+    try:
+        keep = persistent_mounts(await inspect_container(name))
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return {}
+        raise
+    try:
+        await stop_container(name)
+    except Exception as exc:
+        log.info("Stopping %s failed (%s); removing it anyway", name, exc)
+    await remove_container(name, force=True)
+    return keep
+
+
 class CreateContainerRequest(BaseModel):
-    db_name:     Optional[str]   = None
-    db_user:     Optional[str]   = None
-    db_pass:     Optional[str]   = None
-    web_server:  str             = "nginx"   # nginx | apache | lighttpd
-    memory_mb:   int             = 1024
-    cpus:        float           = 0.5
-    enable_node: bool            = False     # expose Node.js on unique host port
-    php_version: Optional[str]   = None      # override domain's php_version
+    web_server: Literal["nginx", "apache", "lighttpd"] = "nginx"
+    memory_mb: int = Field(1024, ge=128, le=65536)
+    cpus: float = Field(0.5, gt=0, le=64)
+    enable_node: bool = False  # expose Node.js on unique host port
+    php_version: Optional[str] = None  # override domain's php_version
 
 
 @router.post("/containers/{domain}/create")
 async def create_domain_container(
     domain: str,
-    body:   CreateContainerRequest = CreateContainerRequest(),
+    body: CreateContainerRequest = CreateContainerRequest(),
     db=Depends(get_db),
+    row: Domain = Depends(require_domain_access),
     _=Depends(require_admin),
 ):
     """
-    Spin up a fresh isolated Docker container for a domain.
+    Spin up the isolated Docker container for a domain.
     Each service gets its own unique, persisted host port.
     Container API (port 9000) stays internal — never mapped to host.
     Uses the Docker HTTP API via docker-api-proxy (no docker.sock).
     """
-    name     = container_name(domain)
-    doc_root = f"/var/webpanel/sites/{domain}/public_html"
-    db_name  = body.db_name or domain.replace(".", "_").replace("-", "_")
-    db_user  = body.db_user or db_name[:16]
-    db_pass  = body.db_pass or secrets.token_urlsafe(16)
-
-    # Resolve PHP version: body override → domain record → default
-    php_ver = body.php_version
-    if not php_ver:
-        domain_row = await db.scalar(select(Domain).where(Domain.name == domain))
-        php_ver = domain_row.php_version if domain_row else DEFAULT_PHP
-    if php_ver not in SUPPORTED_PHP:
-        php_ver = DEFAULT_PHP
-    image = f"{PHP_IMAGE_PREFIX}:{php_ver}"
-
-    # Create host directories
-    _run(["mkdir", "-p", doc_root])
-    _run(["mkdir", "-p", APP_CACHE_HOST_DIR])
-
-    # Allocate unique host ports for all active services
+    name = container_name(domain)
     try:
-        ssh_port = await _allocate_port(db, domain, "ssh")
-        node_port = await _allocate_port(db, domain, "node") if body.enable_node else None
-    except RuntimeError as e:
-        raise HTTPException(503, str(e))
+        await inspect_container(name)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 404:
+            raise HTTPException(500, f"Docker error: {e}")
+    except Exception as e:
+        raise HTTPException(500, f"Docker error: {e}")
+    else:
+        raise HTTPException(409, f"Container {name} already exists. Remove it first.")
 
-    # Build containers-stats port bindings
-    port_bindings = {
-        "22/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(ssh_port)}],
-    }
-    exposed_ports = {
-        "22/tcp": {},
-        "9000/tcp": {},  # container API — internal only
-    }
-    if node_port:
-        port_bindings["3000/tcp"] = [{"HostIp": "127.0.0.1", "HostPort": str(node_port)}]
-        exposed_ports["3000/tcp"] = {}
-
-    # H9: Generate per-domain container API token and store on the domain record
-    import secrets as _secrets
-    domain_token = _secrets.token_urlsafe(32)
-    _dom_result = await db.execute(select(Domain).where(Domain.name == domain))
-    _dom_row = _dom_result.scalar_one_or_none()
-    if _dom_row:
-        _dom_row.container_api_token = domain_token
-        await db.commit()
-
-    # Environment variables
-    env = [
-        f"DOMAIN={domain}",
-        f"DB_HOST=webpanel_mysql",
-        f"DB_NAME={db_name}",
-        f"DB_USER={db_user}",
-        f"DB_PASS={db_pass}",
-        f"MYSQL_ROOT_PASSWORD={_MYSQL_PASSWORD}",
-        f"REDIS_URL={_REDIS_URL}",
-        f"SMTP_HOST=webpanel_postfix",
-        f"WEB_SERVER={body.web_server}",
-        f"CONTAINER_API_TOKEN={domain_token}",
-    ]
-
-    # Labels for Traefik auto-routing
-    labels = {
-        "traefik.enable": "true",
-        f"traefik.http.routers.{name}.rule": f"Host(`{domain}`)",
-        f"traefik.http.routers.{name}.tls": "true",
-        f"traefik.http.routers.{name}.tls.certresolver": "le",
-    }
-
-    # Volumes
-    volumes = [
-        f"{doc_root}:/var/www/html",
-        f"{APP_CACHE_HOST_DIR}:/var/cache/gnukontrolr/apps:rw",
-    ]
-
-    # Tmpfs mounts
-    tmpfs = {
-        "/tmp": "rw,size=256m",
-        "/var/run": "rw,size=16m",
-    }
-
-    # Create the container via Docker HTTP API
     try:
-        result = await create_container(
-            name=name,
-            image=image,
-            network=NETWORK_NAME,
-            env=env,
-            volumes=volumes,
-            labels=labels,
-            port_bindings=port_bindings,
-            exposed_ports=exposed_ports,
-            mem_limit=f"{body.memory_mb}m",
+        site = await launch_site_container(
+            db,
+            domain,
+            body.php_version or row.php_version or DEFAULT_PHP,
+            owner_email=row.acme_email or "",
+            web_server=body.web_server,
+            memory_mb=body.memory_mb,
             cpus=body.cpus,
-            tmpfs=tmpfs,
-            host_config={
-                "RestartPolicy": {"Name": "unless-stopped"},
-            },
+            enable_node=body.enable_node,
         )
-        await start_container(name)
     except Exception as e:
         await _release_ports(db, domain)
         raise HTTPException(500, f"Failed to create container: {e}")
 
     # Provision DNS: create zone + A records in PowerDNS.
-    domain_row = await db.scalar(select(Domain).where(Domain.name == domain))
-    if domain_row:
-        await provision_domain_dns(domain_row)
+    await provision_domain_dns(row)
 
     # Inject panel SSH key in background (container needs a few seconds to start up)
-    asyncio.create_task(_inject_panel_ssh_key(domain, token=domain_token))
+    spawn(_inject_panel_ssh_key(domain, token=site["token"]))
 
-    ports = await _get_ports(db, domain)
+    ssh_port = site["ssh_port"]
     return {
-        "ok":          True,
-        "container":   name,
-        "domain":      domain,
-        "ports":       ports,
+        "ok": True,
+        "container": name,
+        "domain": domain,
+        "ports": await _get_ports(db, domain),
         "ssh_command": f"ssh -p {ssh_port} www-data@YOUR_SERVER_IP",
-        "admin_ssh":   f"ssh -p {ssh_port} -i {_PANEL_KEY_FILE} gnukontrolr-admin@YOUR_SERVER_IP",
-        "db_name":     db_name,
-        "db_user":     db_user,
-        "db_pass":     db_pass,
-        "note": (
-            "Container API (port 9000) is internal-only on webpanel_net — "
-            "not mapped to host by design."
-        ),
+        "admin_ssh": f"ssh -p {ssh_port} -i {_PANEL_KEY_FILE} gnukontrolr-admin@YOUR_SERVER_IP",
+        "db_name": site["db_name"],
+        "db_user": site["db_user"],
+        "db_pass": site["db_pass"],
+        "note": ("Container API (port 9000) is internal-only on webpanel_net — not mapped to host by design."),
     }
 
 
@@ -542,11 +594,6 @@ async def inject_panel_key(domain: str, _=Depends(require_admin)):
     ok = await _inject_panel_ssh_key(domain)
     if not ok:
         raise HTTPException(503, "Could not inject key — is the container running?")
-    ssh_port = None
-    try:
-        import sqlite3 as _s
-    except ImportError:
-        pass
     return {
         "ok": True,
         "domain": domain,
@@ -563,13 +610,13 @@ async def container_ssh_info(domain: str, db=Depends(get_db), _=Depends(require_
     if not ssh_port:
         raise HTTPException(404, "No SSH port allocated for this container")
     return {
-        "domain":       domain,
-        "ssh_port":     ssh_port,
+        "domain": domain,
+        "ssh_port": ssh_port,
         "customer_ssh": f"ssh -p {ssh_port} webuser@YOUR_SERVER_IP",
-        "customer_sftp":f"sftp -P {ssh_port} www-data@YOUR_SERVER_IP",
-        "admin_ssh":    f"ssh -p {ssh_port} -i {_PANEL_KEY_FILE} gnukontrolr-admin@YOUR_SERVER_IP",
-        "panel_key":    _PANEL_PUB_FILE,
-        "note":         "webuser = domain customer (real shell). www-data = SFTP-only (chrooted). gnukontrolr-admin = superadmin.",
+        "customer_sftp": f"sftp -P {ssh_port} www-data@YOUR_SERVER_IP",
+        "admin_ssh": f"ssh -p {ssh_port} -i {_PANEL_KEY_FILE} gnukontrolr-admin@YOUR_SERVER_IP",
+        "panel_key": _PANEL_PUB_FILE,
+        "note": "webuser = domain customer (real shell). www-data = SFTP-only (chrooted). gnukontrolr-admin = superadmin.",
     }
 
 
@@ -578,17 +625,16 @@ class WebUserSshKeyRequest(BaseModel):
 
 
 @router.post("/containers/{domain}/webuser-ssh-key")
-async def set_webuser_ssh_key(domain: str, body: WebUserSshKeyRequest, db=Depends(get_db), current: User = Depends(get_current_user)):
+async def set_webuser_ssh_key(
+    domain: str, body: WebUserSshKeyRequest, db=Depends(get_db), current: User = Depends(get_current_user)
+):
     """
     Set the customer's SSH public key for the domain container (webuser account).
     Domain owner or admin can call this.
     """
-    if current.role not in (Role.superadmin, Role.admin):
-        result = await db.execute(select(Domain).where(Domain.name == domain, Domain.owner_id == current.id))
-        if not result.scalar_one_or_none():
-            raise HTTPException(403, "Access denied")
+    row = await get_domain_for_user(domain, current, db)
     url = _container_api_url_direct(domain, "/webuser/ssh-key")
-    headers = {"Authorization": f"Bearer {_CONTAINER_API_TOKEN}"} if _CONTAINER_API_TOKEN else {}
+    headers = _site_auth(row)
     async with panel_client(timeout=15, verify=False) as client:
         try:
             r = await client.post(url, json={"public_key": body.public_key}, headers=headers)
@@ -610,7 +656,7 @@ async def set_webuser_ssh_key(domain: str, body: WebUserSshKeyRequest, db=Depend
 
 
 @router.get("/containers/{domain}/ports")
-async def get_domain_ports(domain: str, db=Depends(get_db), _=Depends(get_current_user)):
+async def get_domain_ports(domain: str, db=Depends(get_db), _=Depends(require_domain_access)):
     """Return all unique port assignments for a domain's container."""
     ports = await _get_ports(db, domain)
     if not ports:
@@ -624,8 +670,6 @@ class ContainerAction(BaseModel):
 
 @router.post("/containers/{domain}/action")
 async def container_action(domain: str, body: ContainerAction, _=Depends(require_admin)):
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        raise HTTPException(400, "Invalid domain name")
     name = resolve_container(domain)
     action_map = {
         "start": start_container,
@@ -675,8 +719,6 @@ async def delete_domain_container(domain: str, db=Depends(get_db), _=Depends(req
 
 @router.get("/containers/{domain}/logs")
 async def container_logs(domain: str, tail: int = 100, _=Depends(require_admin)):
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        raise HTTPException(400, "Invalid domain name")
     tail = min(max(tail, 1), 1000)
     name = resolve_container(domain)
     try:
@@ -687,7 +729,7 @@ async def container_logs(domain: str, tail: int = 100, _=Depends(require_admin))
         raise HTTPException(500, f"Docker error: {e}")
     except Exception as e:
         raise HTTPException(500, f"Docker error: {e}")
-    return {"logs": result.get("stdout", ""), "stderr": result.get("stderr", "")}
+    return {"logs": result, "stderr": ""}
 
 
 class AdminSshKeyRequest(BaseModel):
@@ -695,7 +737,7 @@ class AdminSshKeyRequest(BaseModel):
 
 
 _CONTAINER_API_PORT = 9000
-_TLS_VERIFY = False   # self-signed cert on internal network
+_TLS_VERIFY = False  # self-signed cert on internal network
 
 
 def _container_api_url(domain: str, path: str) -> str:
@@ -704,7 +746,12 @@ def _container_api_url(domain: str, path: str) -> str:
 
 
 @router.post("/containers/{domain}/admin-ssh-key", status_code=200)
-async def inject_admin_ssh_key(domain: str, body: AdminSshKeyRequest, _=Depends(require_admin)):
+async def inject_admin_ssh_key(
+    domain: str,
+    body: AdminSshKeyRequest,
+    row: Domain = Depends(require_domain_access),
+    _=Depends(require_admin),
+):
     """
     Inject a superadmin SSH public key into the domain container's
     gnukontrolr-admin user.  After this the superadmin can SSH directly
@@ -713,7 +760,7 @@ async def inject_admin_ssh_key(domain: str, body: AdminSshKeyRequest, _=Depends(
     Returns the SSH command to use (port = allocated host SSH port for the container).
     """
     url = _container_api_url(domain, "/admin/ssh-key")
-    headers = {"Authorization": f"Bearer {_CONTAINER_API_TOKEN}"} if _CONTAINER_API_TOKEN else {}
+    headers = _site_auth(row)
     async with panel_client(timeout=15, verify=_TLS_VERIFY) as client:
         try:
             r = await client.post(url, json={"public_key": body.public_key}, headers=headers)
@@ -738,10 +785,14 @@ async def inject_admin_ssh_key(domain: str, body: AdminSshKeyRequest, _=Depends(
 
 
 @router.delete("/containers/{domain}/admin-ssh-key", status_code=200)
-async def revoke_admin_ssh_key(domain: str, _=Depends(require_admin)):
+async def revoke_admin_ssh_key(
+    domain: str,
+    row: Domain = Depends(require_domain_access),
+    _=Depends(require_admin),
+):
     """Remove the superadmin SSH key from a domain container."""
     url = _container_api_url(domain, "/admin/ssh-key")
-    headers = {"Authorization": f"Bearer {_CONTAINER_API_TOKEN}"} if _CONTAINER_API_TOKEN else {}
+    headers = _site_auth(row)
     async with panel_client(timeout=10, verify=_TLS_VERIFY) as client:
         try:
             r = await client.delete(url, headers=headers)

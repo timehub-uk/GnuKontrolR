@@ -2,12 +2,14 @@
 # GnuKontrolR CI Pipeline
 #
 # Runs on every push/PR to master:
-#   1. docker-compose.yml syntax & structure validation
+#   1. docker-compose.yml: valid, unique names, no privileged containers
 #   2. Dockerfile linting (hadolint)
-#   3. Python backend: ruff lint + format check
-#   4. Frontend: ESLint + Prettier
-#   5. Trivy security scan (filesystem)
-#   6. Build test — verify webpanel Docker image builds
+#   3. Shell script linting (shellcheck)
+#   4. Python backend: ruff lint, format check and tests
+#   5. Frontend: ESLint and build
+#   6. Trivy security scan (reported in the Security tab, does not block)
+#   7. Build test: the webpanel Docker image builds
+#   8. Secret scan (gitleaks, does not block)
 # ────────────────────────────────────────────────────────────────────────────
 
 name: CI
@@ -20,99 +22,66 @@ on:
   pull_request:
     branches: [ "master" ]
 
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: "3.12"
-  NODE_VERSION: "20"
+  NODE_VERSION: "22"
 
 jobs:
 
-  # ── Job 1: Validate docker-compose.yml ───────────────────────────────────
+  # ── Job 1: docker-compose.yml ────────────────────────────────────────────
   compose-validate:
     name: Validate docker-compose
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate YAML syntax
+      - name: Check the file with the example settings
         run: |
-          python3 -c "
-          import yaml, sys
-          try:
-              with open('docker-compose.yml') as f:
-                  data = yaml.safe_load(f)
-              services = list(data.get('services', {}).keys())
-              print(f'✓ Valid YAML — {len(services)} services defined')
-              for s in services:
-                  svc = data['services'][s]
-                  issues = []
-                  if not svc.get('restart'):
-                      issues.append('no restart policy')
-                  if not svc.get('cap_drop'):
-                      issues.append('no cap_drop')
-                  if issues:
-                      print(f'  ⚠  {s}: {", ".join(issues)}')
-                  else:
-                      print(f'  ✓ {s}')
-          except Exception as e:
-              print(f'✗ {e}')
-              sys.exit(1)
-          "
+          cp .env.example .env
+          docker compose config --quiet
 
-      - name: Validate container names are unique
-        run: |
-          python3 -c "
-          import yaml
-          with open('docker-compose.yml') as f:
-              data = yaml.safe_load(f)
-          names = {}
-          for svc_name, svc in data.get('services', {}).items():
-              cname = svc.get('container_name', svc_name)
-              if cname in names:
-                  print(f'✗ Duplicate container_name: {cname} (in {names[cname]} and {svc_name})')
-                  exit(1)
-              names[cname] = svc_name
-          print(f'✓ All {len(names)} container names are unique')
-          "
-
-      - name: Validate no privileged containers
-        run: |
-          python3 -c "
-          import yaml
-          with open('docker-compose.yml') as f:
-              data = yaml.safe_load(f)
-          exit_code = 0
-          for svc_name, svc in data.get('services', {}).items():
-              if svc.get('privileged'):
-                  print(f'✗ {svc_name} is PRIVILEGED')
-                  exit_code = 1
-              if svc.get('cap_add'):
-                  if 'SYS_ADMIN' in svc['cap_add']:
-                      print(f'  ⚠  {svc_name} has SYS_ADMIN — document why')
-          sys.exit(exit_code)
-          " 2>&1 || true
-          echo "✓ No fully-privileged containers"
+      - name: Check container names and privileges
+        run: python3 .github/scripts/check_compose.py
 
   # ── Job 2: Lint Dockerfiles with hadolint ────────────────────────────────
   dockerfile-lint:
     name: Lint Dockerfiles
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dockerfile:
+          - backend/Dockerfile
+          - docker/opendkim/Dockerfile
+          - docker/localdns/Dockerfile
+          - docker/mediadump/Dockerfile
+          - docker/site-template/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run hadolint on all Dockerfiles
+      - name: Run hadolint
         uses: hadolint/hadolint-action@v3.1.0
         with:
-          dockerfiles: |
-            backend/Dockerfile
-            docker/opendkim/Dockerfile
-            docker/localdns/Dockerfile
-            docker/mediadump/Dockerfile
-            docker/site-template/Dockerfile
-          failure-threshold: warning
+          dockerfile: ${{ matrix.dockerfile }}
+          # The warnings ask to pin every apt package, which breaks when Debian updates one
+          failure-threshold: error
 
-  # ── Job 3: Python backend lint (ruff) ────────────────────────────────────
-  python-lint:
-    name: Python lint
+  # ── Job 3: Shell scripts ─────────────────────────────────────────────────
+  shell-lint:
+    name: Shell lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck -S error
+
+  # ── Job 4: Python backend ────────────────────────────────────────────────
+  python:
+    name: Python lint and tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -121,9 +90,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
 
-      - name: Install ruff
-        run: pip install ruff
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt flask pytest ruff==0.17.8   # flask: the site container API
 
       - name: Run ruff check
         working-directory: backend
@@ -133,9 +104,17 @@ jobs:
         working-directory: backend
         run: ruff format --check .
 
-  # ── Job 4: Frontend lint (ESLint) ────────────────────────────────────────
-  frontend-lint:
-    name: Frontend lint
+      - name: Run the tests
+        working-directory: backend
+        env:
+          SECRET_KEY: ci-only-secret-key-0123456789abcdef0123456789
+          ENCRYPTION_KEY: ci-only-encryption-key-0123456789abcdef
+          ENCRYPTION_SALT: ci-only-salt-0123456789
+        run: pytest test_api.py test_backend.py
+
+  # ── Job 5: Frontend ──────────────────────────────────────────────────────
+  frontend:
+    name: Frontend lint and build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -153,13 +132,19 @@ jobs:
 
       - name: Run ESLint
         working-directory: frontend
-        run: npx eslint src/ --max-warnings=0
-        continue-on-error: true
+        run: npm run lint
 
-  # ── Job 5: Security scan (Trivy) ─────────────────────────────────────────
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+  # ── Job 6: Security scan (Trivy) ─────────────────────────────────────────
   security-scan:
     name: Security scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
 
@@ -181,7 +166,7 @@ jobs:
           category: "trivy"
         continue-on-error: true
 
-  # ── Job 6: Build test ────────────────────────────────────────────────────
+  # ── Job 7: Build test ────────────────────────────────────────────────────
   build-test:
     name: Build webpanel image
     runs-on: ubuntu-latest
@@ -205,7 +190,7 @@ jobs:
       - name: Verify image exists
         run: docker image inspect webpanel:ci-test | python3 -c "import json,sys; data=json.load(sys.stdin); print('Image built OK')"
 
-  # ── Job 7: Secret scanning (truffleHog / gitleaks) ───────────────────────
+  # ── Job 8: Secret scanning (truffleHog / gitleaks) ───────────────────────
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest

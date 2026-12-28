@@ -1,4 +1,4 @@
-import { Database, Plus, Trash2 } from 'lucide-react';
+import { Database, Plus } from 'lucide-react';
 
 export default function DatabasesPage() {
   return (

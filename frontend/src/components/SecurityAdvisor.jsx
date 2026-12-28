@@ -164,7 +164,7 @@ function CheckRow({ check, domain, onFixed }) {
                 </button>
               )}
               {check.details && (
-                <button onClick={() => setExpanded(e => !e)} className="text-gray-500 hover:text-gray-300">
+                <button aria-label={expanded ? 'Hide details' : 'Show details'} aria-expanded={expanded} onClick={() => setExpanded(e => !e)} className="text-gray-500 hover:text-gray-300">
                   {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 </button>
               )}
@@ -204,7 +204,6 @@ export default function SecurityAdvisor({ domain }) {
     : null;
 
   const { checks, loading, error, refresh } = useLiveCheck(endpoint, {
-    mode: 'poll',
     interval: 30000,
     enabled: !!domain,
   });

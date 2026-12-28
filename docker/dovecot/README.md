@@ -4,8 +4,13 @@ Dovecot IMAP/POP3 mail server configuration.
 
 ## Configuration
 
-Dovecot uses its built-in default configuration from the `dovecot/dovecot` Docker image.
-Environment variables and volume mounts can be used to customise it.
+Dovecot uses the default configuration of the `dovecot/dovecot` Docker image.
+`panel.conf` in this folder is added to it. It switches POP3 on and keeps Dovecot on IPv4.
+
+Every mailbox accepts the same password, `USER_PASSWORD` in `.env`. The ports are
+therefore published on `127.0.0.1` only. Set up real accounts before you set
+`MAIL_BIND_ADDRESS=0.0.0.0`. The image also contains a self-signed certificate that is the
+same for everyone who downloads it, so mount your own over `/etc/dovecot/ssl` first.
 
 ## Ports
 
@@ -18,17 +23,11 @@ Environment variables and volume mounts can be used to customise it.
 
 ## Customisation
 
-To override Dovecot settings, create a `dovecot.conf` file here and mount it:
-
-```yaml
-volumes:
-  - dovecot_data:/var/mail
-  - ./docker/dovecot/dovecot.conf:/etc/dovecot/dovecot.conf:ro
-```
+Add settings to `panel.conf`, then run `docker compose up -d --force-recreate dovecot`.
 
 ## Mail storage
 
-Mail is stored in the `dovecot_data` Docker volume at `/var/mail` inside the container.
+Mail is stored in the `dovecot_data` Docker volume at `/srv/vmail` inside the container.
 
 ## Integration with Postfix
 

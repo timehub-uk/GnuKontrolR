@@ -62,25 +62,58 @@ api.interceptors.request.use(config => {
   return config;
 });
 
-// ── Incoming: capture echoed event ID, handle 401 ────────────────────────────
+// ── Session renewal ──────────────────────────────────────────────────────────
+const AUTH_PATHS = ['/api/auth/session', '/api/auth/token', '/api/auth/mfa-verify', '/api/auth/logout'];
+
+let _renewal = null;
+
+/** Get a new access token from the session cookies. Resolves to false when signed out. */
+export function renewSession() {
+  const ask = () => api.get('/api/auth/session').then(
+    r => { setAccessToken(r.data.access_token); return true; },
+    () => false,
+  );
+  // A refresh token works once, so tabs take turns: the next one finds the new cookies
+  _renewal ??= Promise.resolve(navigator.locks ? navigator.locks.request('gnukontrolr-session', ask) : ask())
+    .finally(() => { _renewal = null; });
+  return _renewal;
+}
+
+/** Load a long list page by page. Calls onRows with everything loaded so far. */
+export async function loadPages(url, onRows, pageSize = 200) {
+  const rows = [];
+  for (;;) {
+    const { data } = await api.get(url, { params: { limit: pageSize, offset: rows.length } });
+    rows.push(...data);
+    onRows([...rows]);
+    if (data.length < pageSize) return;
+  }
+}
+
+// ── Incoming: capture echoed event ID, renew the session on 401 ────────────────────────────
 api.interceptors.response.use(
   res => {
     api.lastEventId = res.headers['x-request-id'] || res.config._eventId || null;
     return res;
   },
-  err => {
+  async err => {
     // Prefer the server-echoed ID; fall back to the one we generated
     api.lastEventId =
       err.response?.headers?.['x-request-id'] ||
       err.config?._eventId ||
       null;
 
-    if (err.response?.status === 401) {
-      clearAccessToken();
-      // Don't redirect on session endpoint — it's expected to return 401
-      if (!err.config?.url?.includes('/api/auth/session')) {
-        window.location.href = '/login';
+    const { response, config } = err;
+    if (response?.status === 401 && config && !AUTH_PATHS.some(path => config.url?.includes(path))) {
+      // The access token is short-lived: get a new one and repeat the request once
+      if (!config._retried && await renewSession()) {
+        return api({ ...config, _retried: true, headers: { ...config.headers, Authorization: `Bearer ${_accessToken}` } });
       }
+      clearAccessToken();
+      if (location.pathname !== '/login') location.href = '/login';
+    }
+    if (response?.status === 403 && response.headers['x-mfa-required'] && location.pathname !== '/mfa') {
+      location.href = '/mfa';
     }
     return Promise.reject(err);
   }
