@@ -25,7 +25,7 @@ export default function TermsOfServicePage() {
     <div className="max-w-4xl mx-auto p-6 space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <button
+        <button aria-label="Back"
           onClick={() => navigate(-1)}
           className="p-2 rounded-lg hover:bg-panel-hover text-ink-muted hover:text-ink-primary transition-colors"
         >

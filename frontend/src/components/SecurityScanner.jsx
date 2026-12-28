@@ -2,9 +2,9 @@
  * SecurityScanner — Admin-only antivirus, malware heuristics, and file sanitizer.
  * Talks to /api/scanner/* endpoints.
  */
-import { useState, useEffect } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
-  ShieldAlert, ShieldCheck, ScanLine, Trash2, Loader, AlertTriangle,
+  ShieldAlert, ShieldCheck, ScanLine, Loader, AlertTriangle,
   CheckCircle, XCircle, FileWarning, Archive, RefreshCw, Bug, Wrench,
 } from 'lucide-react';
 import api from '../utils/api';
@@ -33,7 +33,7 @@ function ScanPanel({ domain }) {
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
 
-  const loadJobs = async () => {
+  const loadJobs = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get('/api/scanner/jobs', { params: domain ? { domain } : {} });
@@ -43,9 +43,9 @@ function ScanPanel({ domain }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [domain]);
 
-  useEffect(() => { loadJobs(); }, [domain]);
+  useEffect(() => { loadJobs(); }, [loadJobs]);
 
   const startScan = async () => {
     if (!domain) return;
@@ -64,7 +64,7 @@ function ScanPanel({ domain }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 flex-wrap">
-        <select
+        <select aria-label="Area"
           value={area}
           onChange={e => setArea(e.target.value)}
           className="input w-36 text-sm"
@@ -146,7 +146,7 @@ function AlertsPanel({ domain }) {
   const [resolved, setResolved] = useState(false);
   const [busyId,   setBusyId]   = useState(null);
 
-  const loadAlerts = async () => {
+  const loadAlerts = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await api.get('/api/scanner/alerts', {
@@ -158,9 +158,9 @@ function AlertsPanel({ domain }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [domain, resolved]);
 
-  useEffect(() => { loadAlerts(); }, [domain, resolved]);
+  useEffect(() => { loadAlerts(); }, [loadAlerts]);
 
   const quarantine = async (id) => {
     setBusyId(id);
@@ -295,10 +295,10 @@ function HeuristicPanel({ domain }) {
         without requiring ClamAV signatures.
       </p>
       <div className="flex items-center gap-2 flex-wrap">
-        <select value={area} onChange={e => setArea(e.target.value)} className="input w-32 text-sm">
+        <select aria-label="Area" value={area} onChange={e => setArea(e.target.value)} className="input w-32 text-sm">
           {['public', 'uploads', 'private'].map(a => <option key={a} value={a}>{a}</option>)}
         </select>
-        <input
+        <input aria-label="Subdirectory (optional)"
           value={path}
           onChange={e => setPath(e.target.value)}
           placeholder="Subdirectory (optional)"
@@ -402,10 +402,10 @@ function SanitizerPanel({ domain }) {
         <strong className="text-orange-300"> Use with caution — this modifies live files.</strong>
       </p>
       <div className="flex items-center gap-2 flex-wrap">
-        <select value={area} onChange={e => setArea(e.target.value)} className="input w-32 text-sm">
+        <select aria-label="Area" value={area} onChange={e => setArea(e.target.value)} className="input w-32 text-sm">
           {['public', 'uploads', 'private'].map(a => <option key={a} value={a}>{a}</option>)}
         </select>
-        <input
+        <input aria-label="e.g. wp-includes/bad.php"
           value={path}
           onChange={e => setPath(e.target.value)}
           placeholder="e.g. wp-includes/bad.php"

@@ -21,11 +21,11 @@ export function AuthProvider({ children }) {
     } else {
       // No in-memory token — try httpOnly cookie session recovery
       api.get('/api/auth/session')
-        .then(r => {
-          if (r.data.access_token) {
-            setAccessToken(r.data.access_token);
-            setUser({ id: r.data.id, username: r.data.username, role: r.data.role, email: r.data.email });
-          }
+        .then(async r => {
+          if (!r.data.access_token) return;
+          setAccessToken(r.data.access_token);
+          // The session answer has no profile, and the settings form would show it as empty
+          setUser((await api.get('/api/auth/me')).data);
         })
         .catch(() => { /* No session — user is logged out */ })
         .finally(() => setLoading(false));

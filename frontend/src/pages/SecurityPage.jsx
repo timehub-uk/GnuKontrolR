@@ -12,7 +12,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Shield, ShieldCheck, ShieldAlert, ShieldOff,
-  Globe, Lock, Unlock, RefreshCw, AlertTriangle,
+  Globe, Lock, RefreshCw, AlertTriangle,
   CheckCircle, XCircle, Clock, Loader, AlertCircle,
   Flame, Eye, Network,
 } from 'lucide-react';
@@ -296,11 +296,11 @@ export default function SecurityPage() {
   const [tab,      setTab]      = useState('audit');
 
   useEffect(() => {
-    api.get('/api/domains')
+    api.get('/api/domains/')
       .then(r => {
         const list = (r.data?.domains || r.data || []).map(d => d.name || d);
         setDomains(list);
-        if (list.length && !selected) setSelected(list[0]);
+        if (list.length) setSelected(list[0]);
       })
       .catch(() => {});
   }, []);
@@ -326,7 +326,7 @@ export default function SecurityPage() {
 
         {/* Domain selector — shown on audit and scanner tabs */}
         {(tab === 'audit' || tab === 'scanner') && (
-          <select
+          <select aria-label="Domain"
             value={selected}
             onChange={e => setSelected(e.target.value)}
             className="input w-56"

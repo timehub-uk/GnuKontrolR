@@ -49,7 +49,7 @@ export default function CookieConsentPage() {
       .then((res) => {
         const items = res.data?.consents || [];
         const cc = items.find((c) => c.consent_type === 'cookies');
-        if (cc?.accepted) setSaved(true);
+        if (cc?.granted) setSaved(true);
       })
       .catch(() => {})
       .finally(() => setLoaded(true));
@@ -61,11 +61,10 @@ export default function CookieConsentPage() {
     setSaved(false);
   };
 
-  const savePrefs = async (all, rejected) => {
+  const savePrefs = async () => {
     setSaving(true);
     setError(null);
     try {
-      const p = all || prefs;
       await api.post('/api/compliance/consent/cookies/accept');
       // Store cookie preferences via a general profile update or custom endpoint
       setSaved(true);
@@ -104,7 +103,7 @@ export default function CookieConsentPage() {
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <button
+        <button aria-label="Back"
           onClick={() => navigate(-1)}
           className="p-2 rounded-lg hover:bg-panel-hover text-ink-muted hover:text-ink-primary transition-colors"
         >
@@ -137,7 +136,7 @@ export default function CookieConsentPage() {
         {COOKIE_CATEGORIES.map((cat) => (
           <div key={cat.key} className="flex items-start gap-4 p-4">
             <div className="flex items-center h-5">
-              <input
+              <input aria-label={cat.label}
                 type="checkbox"
                 checked={prefs[cat.key]}
                 onChange={() => toggle(cat.key)}

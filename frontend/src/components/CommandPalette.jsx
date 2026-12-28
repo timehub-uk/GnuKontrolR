@@ -26,7 +26,7 @@ const ALL_ITEMS = [
   { group: 'Navigation', label: 'SSL / TLS',        path: '/ssl',           icon: ShieldCheck },
   { group: 'Navigation', label: 'Backups',          path: '/backups',       icon: HardDrive },
   { group: 'Navigation', label: 'Logs',             path: '/logs',          icon: ScrollText },
-  { group: 'Navigation', label: 'Terminal',         path: '/terminal',      icon: Terminal,     adminOnly: true },
+  { group: 'Navigation', label: 'Terminal',         path: '/terminal',      icon: Terminal,     superadminOnly: true },
   { group: 'Navigation', label: 'Security',         path: '/security',      icon: Shield },
   { group: 'Navigation', label: 'Activity Log',     path: '/activity-log',  icon: Activity },
   { group: 'Navigation', label: 'Content Viewer',   path: '/admin-content', icon: Eye,          adminOnly: true },
@@ -42,7 +42,7 @@ export default function CommandPalette() {
   const { user }        = useAuth();
   const isAdmin         = user?.role === 'admin' || user?.role === 'superadmin';
 
-  const items = ALL_ITEMS.filter(item => !item.adminOnly || isAdmin);
+  const items = ALL_ITEMS.filter(item => (!item.adminOnly || isAdmin) && (!item.superadminOnly || user?.role === 'superadmin'));
 
   // Keyboard shortcut
   useEffect(() => {

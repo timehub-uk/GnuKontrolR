@@ -8,7 +8,7 @@ import {
   ScrollText, RefreshCw, Trash2, CheckCircle,
   AlertCircle, AlertTriangle, Info, Clock, Hash, Radio,
 } from 'lucide-react';
-import api, { getAccessToken } from '../utils/api';
+import api from '../utils/api';
 import { createSSE } from '../utils/sse';
 
 // ── Human-readable status explanations ───────────────────────────────────────
@@ -181,13 +181,12 @@ export default function ActivityLogPage() {
   // SSE live feed — prepends new events as they arrive
   useEffect(() => {
     if (!live) { sseRef.current?.close(); sseRef.current = null; return; }
-    const token = getAccessToken() || '';
     sseRef.current = createSSE('/api/log/stream', event => {
       setEntries(prev => {
         if (prev.some(e => e.event_id === event.event_id)) return prev;
         return [event, ...prev].slice(0, 200);
       });
-    }, { token });
+    });
     return () => { sseRef.current?.close(); sseRef.current = null; };
   }, [live]);
 

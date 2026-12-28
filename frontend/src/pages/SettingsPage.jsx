@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Settings, Key, User, Lock, CheckCircle, ExternalLink, Contact, Globe, Server, ScrollText } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import api from '../utils/api';
+import api, { setAccessToken } from '../utils/api';
 
 const PROVIDERS = [
   {
@@ -88,7 +88,7 @@ function ProviderRow({ provider, configured, onSaved }) {
         )}
       </div>
       <div className="flex gap-2">
-        <input
+        <input aria-label={configured ? 'Enter new key to replace…' : 'Paste API key…'}
           className="input flex-1 text-sm"
           type="password"
           placeholder={configured ? 'Enter new key to replace…' : 'Paste API key…'}
@@ -274,8 +274,8 @@ function PersonalDetailsCard({ user, onSaved }) {
 
   const field = (label, key, opts = {}) => (
     <div className={opts.full ? 'col-span-2' : ''}>
-      <label className="block text-xs text-ink-muted mb-1">{label}</label>
-      <input
+      <label htmlFor={`profile-${key}`} className="block text-xs text-ink-muted mb-1">{label}</label>
+      <input id={`profile-${key}`}
         className="input w-full text-sm"
         type={opts.type || 'text'}
         placeholder={opts.placeholder || ''}
@@ -293,10 +293,10 @@ function PersonalDetailsCard({ user, onSaved }) {
 
       {/* Preferred name — highlighted at top */}
       <div className="bg-brand/8 border border-brand/20 rounded-xl p-4 space-y-1">
-        <label className="block text-xs font-medium text-brand-light">
+        <label htmlFor="settings-what-would-you-like-to-be-call" className="block text-xs font-medium text-brand-light">
           What would you like to be called?
         </label>
-        <input
+        <input id="settings-what-would-you-like-to-be-call"
           className="input w-full text-sm"
           type="text"
           placeholder="e.g. Alex, Dr Smith, Captain…"
@@ -348,7 +348,7 @@ function PanelConfigCard() {
     try {
       const [cfgRes, domRes] = await Promise.all([
         api.get('/api/server/panel-config'),
-        api.get('/api/domains'),
+        api.get('/api/domains/'),
       ]);
       const cfg  = cfgRes.data;
       const doms = domRes.data || [];
@@ -397,11 +397,12 @@ function PanelConfigCard() {
 
       {/* Master domain */}
       <div>
-        <label className="block text-xs font-medium text-ink-muted mb-1">
+        <label htmlFor="settings-master-domain" className="block text-xs font-medium text-ink-muted mb-1">
           Master Domain <span className="text-ink-faint">(NS1/NS2/NS3 will be set under this domain)</span>
         </label>
         {domains.length > 0 ? (
           <select
+            id="settings-master-domain"
             className="input w-full text-sm"
             value={form.panel_domain}
             onChange={e => set('panel_domain', e.target.value)}
@@ -412,7 +413,7 @@ function PanelConfigCard() {
             ))}
           </select>
         ) : (
-          <input
+          <input id="settings-master-domain"
             className="input w-full text-sm"
             type="text"
             placeholder="e.g. yourdomain.com"
@@ -430,10 +431,10 @@ function PanelConfigCard() {
 
       {/* Server IP (read-only display + optional override) */}
       <div>
-        <label className="block text-xs font-medium text-ink-muted mb-1">
+        <label htmlFor="settings-server-ip" className="block text-xs font-medium text-ink-muted mb-1">
           Server IP <span className="text-ink-faint">(auto-detected hourly — override only if needed)</span>
         </label>
-        <input
+        <input id="settings-server-ip"
           className="input w-full text-sm font-mono"
           type="text"
           placeholder={config.server_ip || 'Auto-detected'}
@@ -444,8 +445,8 @@ function PanelConfigCard() {
 
       {/* ACME email */}
       <div>
-        <label className="block text-xs font-medium text-ink-muted mb-1">Let's Encrypt Email</label>
-        <input
+        <label htmlFor="settings-let-s-encrypt-email" className="block text-xs font-medium text-ink-muted mb-1">Let's Encrypt Email</label>
+        <input id="settings-let-s-encrypt-email"
           className="input w-full text-sm"
           type="email"
           placeholder={config.acme_email || 'admin@yourdomain.com'}
@@ -602,6 +603,62 @@ function LicensesCard() {
   );
 }
 
+function ChangePasswordCard() {
+  const EMPTY = { current: '', next: '', repeat: '' };
+  const [form, setForm]     = useState(EMPTY);
+  const [msg, setMsg]       = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const save = async e => {
+    e.preventDefault();
+    if (form.next !== form.repeat) {
+      setMsg({ ok: false, text: 'The new passwords do not match.' });
+      return;
+    }
+    setSaving(true);
+    try {
+      const { data } = await api.post('/api/auth/change-password', {
+        current_password: form.current,
+        new_password: form.next,
+      });
+      setAccessToken(data.access_token);
+      setForm(EMPTY);
+      setMsg({ ok: true, text: 'Password changed. Your other sessions were signed out.' });
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      setMsg({ ok: false, text: Array.isArray(detail) ? detail.map(d => d.msg ?? d).join(' ') : detail || 'Could not change the password.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const field = (key, label, autoComplete) => (
+    <div>
+      <label htmlFor={`password-${key}`} className="block text-xs text-ink-muted mb-1">{label}</label>
+      <input
+        id={`password-${key}`}
+        className="input"
+        type="password"
+        required
+        autoComplete={autoComplete}
+        value={form[key]}
+        onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
+      />
+    </div>
+  );
+
+  return (
+    <form onSubmit={save} className="card space-y-4">
+      <h2 className="text-sm font-semibold text-white flex items-center gap-2"><Lock size={14} />Change Password</h2>
+      {field('current', 'Current password', 'current-password')}
+      {field('next', 'New password', 'new-password')}
+      {field('repeat', 'Confirm new password', 'new-password')}
+      {msg && <p role="alert" className={`text-sm ${msg.ok ? 'text-ok' : 'text-bad-light'}`}>{msg.text}</p>}
+      <button type="submit" disabled={saving} className="btn-primary">{saving ? 'Saving…' : 'Update Password'}</button>
+    </form>
+  );
+}
+
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth();
   const [tab, setTab] = useState('account');
@@ -674,13 +731,7 @@ export default function SettingsPage() {
           <PersonalDetailsCard user={user} onSaved={refreshUser} />
 
           {/* Change Password */}
-          <div className="card space-y-4">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2"><Lock size={14} />Change Password</h2>
-            <input className="input" type="password" placeholder="Current password" />
-            <input className="input" type="password" placeholder="New password" />
-            <input className="input" type="password" placeholder="Confirm new password" />
-            <button className="btn-primary">Update Password</button>
-          </div>
+          <ChangePasswordCard />
         </>
       )}
 

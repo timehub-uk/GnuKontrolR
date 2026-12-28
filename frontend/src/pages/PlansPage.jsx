@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { toast } from 'sonner';
 import api from '../utils/api';
 import {
-  Package, Plus, Pencil, Trash2, RefreshCw, X, Check, GripVertical,
-  DollarSign, HardDrive, Globe, Database, Mail, Cpu, Shield, Server,
+  Package, Plus, Pencil, Trash2, RefreshCw, X, Check, 
+  HardDrive, Globe, Database, Mail, Cpu, Server,
 } from 'lucide-react';
 
 export default function PlansPage() {
@@ -62,7 +62,7 @@ export default function PlansPage() {
           <Package size={20} /> Hosting Plans
         </h1>
         <div className="flex gap-2">
-          <button onClick={load} disabled={loading} className="btn-ghost">
+          <button aria-label="Refresh" onClick={load} disabled={loading} className="btn-ghost">
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
           <button onClick={() => setEditor('new')} className="btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5">
@@ -105,10 +105,10 @@ export default function PlansPage() {
                   )}
                 </div>
                 <div className="flex gap-1">
-                  <button onClick={() => { setEditor(plan.id); }} className="text-ink-muted hover:text-brand transition-colors p-1 rounded">
+                  <button aria-label={`Edit ${plan.name}`} onClick={() => { setEditor(plan.id); }} className="text-ink-muted hover:text-brand transition-colors p-1 rounded">
                     <Pencil size={13} />
                   </button>
-                  <button onClick={() => setDeleting(plan.id)} className="text-ink-muted hover:text-bad transition-colors p-1 rounded">
+                  <button aria-label={`Delete ${plan.name}`} onClick={() => setDeleting(plan.id)} className="text-ink-muted hover:text-bad transition-colors p-1 rounded">
                     <Trash2 size={13} />
                   </button>
                 </div>
@@ -205,7 +205,7 @@ function PlanForm({ plan, onSave, onCancel }) {
     <form onSubmit={handleSubmit} className="card space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold text-ink-primary">{plan ? 'Edit Plan' : 'New Plan'}</h2>
-        <button type="button" onClick={onCancel} className="text-ink-muted hover:text-ink-primary transition-colors">
+        <button aria-label="Close" type="button" onClick={onCancel} className="text-ink-muted hover:text-ink-primary transition-colors">
           <X size={16} />
         </button>
       </div>
@@ -213,8 +213,8 @@ function PlanForm({ plan, onSave, onCancel }) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Field label="Plan name" value={form.name} onChange={v => set('name', v)} required />
         <div className="md:col-span-2">
-          <label className="block text-xs text-ink-muted mb-1">Description</label>
-          <input className="input text-xs" value={form.description} onChange={e => set('description', e.target.value)} />
+          <label htmlFor="plans-description" className="block text-xs text-ink-muted mb-1">Description</label>
+          <input id="plans-description" className="input text-xs" value={form.description} onChange={e => set('description', e.target.value)} />
         </div>
         <Field label="Monthly price ($)" type="number" value={form.price_monthly} onChange={v => set('price_monthly', parseFloat(v) || 0)} step="0.01" />
         <Field label="Yearly price ($)" type="number" value={form.price_yearly} onChange={v => set('price_yearly', parseFloat(v) || 0)} step="0.01" />
@@ -245,10 +245,11 @@ function PlanForm({ plan, onSave, onCancel }) {
 }
 
 function Field({ label, value, onChange, type = 'text', step, required }) {
+  const id = useId();
   return (
     <div>
-      <label className="block text-xs text-ink-muted mb-1">{label}</label>
-      <input
+      <label htmlFor={id} className="block text-xs text-ink-muted mb-1">{label}</label>
+      <input id={id}
         className="input text-xs"
         type={type}
         value={value}

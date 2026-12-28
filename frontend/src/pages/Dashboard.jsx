@@ -4,7 +4,7 @@ import { createWS } from '../utils/ws';
 import api from '../utils/api';
 import {
   Cpu, MemoryStick, HardDrive, Globe, Container, Users,
-  Activity, ArrowUp, ArrowDown, Server, Clock,
+  ArrowUp, ArrowDown, Server, Clock,
   ShieldAlert, RefreshCw, ExternalLink,
 } from 'lucide-react';
 
@@ -15,7 +15,8 @@ const SEV_STYLE = {
   MEDIUM:   { cls: 'bg-brand/15 text-brand-light border-brand/25', dot: 'bg-brand' },
   LOW:      { cls: 'bg-panel-elevated text-ink-muted border-panel-border', dot: 'bg-ink-muted' },
 };
-const RANSOMWARE_BADGE = { Known: 'text-bad-light', Unknown: 'text-ink-muted' };
+
+const POLL_INTERVAL = 5 * 60 * 1000; // 5 min
 
 function ThreatCard() {
   const [data,      setData]      = useState(null);
@@ -26,8 +27,6 @@ function ThreatCard() {
   const fetchedAt   = useRef(null);
   const pollRef     = useRef(null);
   const tickRef     = useRef(null);
-
-  const POLL_INTERVAL = 5 * 60 * 1000; // 5 min
 
   const fetchThreats = async (bust = false) => {
     setLoading(true);
@@ -280,8 +279,8 @@ export default function Dashboard() {
         ...h.slice(-59),
         {
           t:   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          cpu: data.cpu ?? data.cpu_percent ?? 0,
-          mem: data.mem ?? data.mem_percent ?? 0,
+          cpu: data.cpu_percent,
+          mem: data.mem_percent,
         },
       ]);
     });
@@ -306,7 +305,7 @@ export default function Dashboard() {
         <h1 className="text-[20px] font-bold text-ink-primary">Dashboard</h1>
         <p className="text-[13px] text-ink-muted mt-0.5">
           System overview · uptime {uptime(stats?.boot_timestamp)}
-          {stats && ` · load ${stats.load_1m} / ${stats.load_5m} / ${stats.load_15m}`}
+          {stats?.load_1m !== undefined && ` · load ${stats.load_1m} / ${stats.load_5m} / ${stats.load_15m}`}
         </p>
       </div>
 

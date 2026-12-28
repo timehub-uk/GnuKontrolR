@@ -8,8 +8,8 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Shield, Globe, Plus, X, RefreshCw, Ban, Flag,
-  AlertTriangle, CheckCircle2, Search, ChevronDown, ChevronUp,
+  Shield, Globe, Plus, X, RefreshCw, Ban, 
+  CheckCircle2, Search, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import api from '../utils/api';
 import { toast } from '../utils/toast';
@@ -63,7 +63,7 @@ function MasterWhitelistRow({ cidrs }) {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export default function DomainAccessRules({ domainId, domainName }) {
+export default function DomainAccessRules({ domainId }) {
   const [data,         setData]         = useState(null);   // {ip_rules, country_blocks, countries, master_whitelist}
   const [loading,      setLoading]      = useState(true);
   const [saving,       setSaving]       = useState(false);
@@ -237,7 +237,7 @@ export default function DomainAccessRules({ domainId, domainName }) {
           {/* Add IP dialog (inline) */}
           {showAddIP && (
             <div className="mt-3 p-3 bg-panel-elevated/60 border border-panel-subtle rounded-xl space-y-2.5">
-              <input
+              <input aria-label="IP or CIDR, e.g. 1.2.3.4 or 10.0.0.0/8"
                 autoFocus
                 value={newIP}
                 onChange={e => setNewIP(e.target.value)}
@@ -245,7 +245,7 @@ export default function DomainAccessRules({ domainId, domainName }) {
                 placeholder="IP or CIDR, e.g. 1.2.3.4 or 10.0.0.0/8"
                 className="w-full bg-panel-card border border-panel-subtle rounded-lg px-3 py-1.5 text-[12px] text-ink-primary font-mono focus:outline-none focus:border-bad/50"
               />
-              <input
+              <input aria-label="Reason (optional)"
                 value={newReason}
                 onChange={e => setNewReason(e.target.value)}
                 placeholder="Reason (optional)"
@@ -291,14 +291,14 @@ export default function DomainAccessRules({ domainId, domainName }) {
           {/* Search */}
           <div className="relative">
             <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted" />
-            <input
+            <input aria-label="Search country…"
               value={ccSearch}
               onChange={e => { setCcSearch(e.target.value); setCcExpanded(true); }}
               placeholder="Search country…"
               className="w-full bg-panel-elevated border border-panel-subtle rounded-lg pl-7 pr-3 py-1.5 text-[12px] text-ink-primary focus:outline-none focus:border-brand"
             />
             {ccSearch && (
-              <button onClick={() => setCcSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-faint">
+              <button aria-label="Clear search" onClick={() => setCcSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-faint">
                 <X size={11} />
               </button>
             )}

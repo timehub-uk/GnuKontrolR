@@ -126,7 +126,7 @@ export default function AiPanel() {
   // ── Load domains on first open (after legal accepted) ────────────────────────
   useEffect(() => {
     if (open && !domainsLoaded && legalAccepted) {
-      api.get('/api/domains')
+      api.get('/api/domains/')
         .then(({ data }) => {
           const list  = Array.isArray(data) ? data : (data.domains ?? []);
           const names = list
@@ -350,7 +350,7 @@ export default function AiPanel() {
                 size={12}
                 className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none"
               />
-              <select
+              <select aria-label="Domain"
                 value={domain ?? ''}
                 onChange={e => handleDomainChange(e.target.value)}
                 disabled={status === 'starting' || domains.length === 0}
@@ -448,7 +448,13 @@ export default function AiPanel() {
 
           {/* ── Input row ──────────────────────────────────────────────── */}
           <div className="border-t border-panel-subtle px-3 py-2.5 flex gap-2 items-end flex-shrink-0 bg-panel-card">
-            <textarea
+            <textarea aria-label={
+                status === 'active'
+                  ? 'Ask anything…'
+                  : status === 'starting'
+                  ? 'Connecting…'
+                  : 'Not connected'
+              }
               rows={1}
               placeholder={
                 status === 'active'
@@ -479,7 +485,7 @@ export default function AiPanel() {
       {/* ── FAB (floating action button) ───────────────────────────────────── */}
       <button
         onClick={open ? handleClose : handleOpen}
-        className="fixed bottom-5 right-5 z-50 w-12 h-12 rounded-full shadow-lg flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 relative"
+        className="fixed bottom-5 right-5 z-50 w-12 h-12 rounded-full shadow-lg flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95"
         style={{
           background: 'linear-gradient(135deg,#6366f1,#8b5cf6)',
           boxShadow: '0 4px 20px rgba(99,102,241,0.45)',

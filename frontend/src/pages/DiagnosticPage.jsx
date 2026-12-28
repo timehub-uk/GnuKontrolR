@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import api, { getAccessToken } from '../utils/api';
+import { useState, useEffect, useCallback } from 'react';
+import api from '../utils/api';
+import { createWS } from '../utils/ws';
 import {
-  Activity, RefreshCw, Server, Database, Wifi, Cpu,
-  MemoryStick, HardDrive, Container, CheckCircle2,
+  Activity, RefreshCw, Server, Wifi, Cpu,
+  Container, CheckCircle2,
   XCircle, AlertTriangle, Clock, Globe,
 } from 'lucide-react';
 
@@ -34,14 +35,6 @@ const STATE_BADGE = {
   restarting:      'bg-warn/15 text-warn-light border border-warn/25',
   'not installed': 'bg-panel-elevated text-ink-muted border border-panel-border',
   unknown:         'bg-panel-elevated text-ink-muted border border-panel-border',
-};
-const STATE_ICON = {
-  active:          <CheckCircle2 size={14} className="text-ok" />,
-  inactive:        <XCircle size={14} className="text-bad" />,
-  failed:          <XCircle size={14} className="text-bad" />,
-  restarting:      <AlertTriangle size={14} className="text-warn" />,
-  'not installed': <XCircle size={14} className="text-ink-muted" />,
-  unknown:         <AlertTriangle size={14} className="text-ink-muted" />,
 };
 
 const SERVICE_META = {
@@ -120,7 +113,6 @@ export default function DiagnosticPage() {
   const [error,      setError]     = useState('');
   const [auto,       setAuto]      = useState(true);
   const [wsStatus,   setWsStatus]  = useState('connecting'); // connecting | live | error
-  const wsRef = useRef(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -137,36 +129,8 @@ export default function DiagnosticPage() {
 
   // Live WebSocket for CPU/Memory/Disk stats
   useEffect(() => {
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const host  = window.location.hostname;
-    const port  = import.meta.env.VITE_API_PORT || '8000';
-    // Append auth token — ws/stats requires JWT since it was secured
-    const token = getAccessToken();
-    const url   = `${proto}://${host}:${port}/api/server/ws/stats${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-
-    let ws;
-    let reconnectTimeout;
-
-    function connect() {
-      ws = new WebSocket(url);
-      wsRef.current = ws;
-
-      ws.onopen  = () => setWsStatus('live');
-      ws.onclose = () => {
-        setWsStatus('error');
-        reconnectTimeout = setTimeout(connect, 5000);
-      };
-      ws.onerror = () => setWsStatus('error');
-      ws.onmessage = (e) => {
-        try { setLiveStats(JSON.parse(e.data)); } catch { /* ignore */ }
-      };
-    }
-
-    connect();
-    return () => {
-      clearTimeout(reconnectTimeout);
-      ws?.close();
-    };
+    const socket = createWS('/api/server/ws/stats', setLiveStats, () => setWsStatus('error'), () => setWsStatus('live'));
+    return () => socket.close();
   }, []);
 
   useEffect(() => {
@@ -202,20 +166,7 @@ export default function DiagnosticPage() {
   };
 
   // Prefer live WebSocket stats for resource bars; fall back to snapshot
-  const s = liveStats
-    ? {
-        cpu_percent:   liveStats.cpu,
-        mem_percent:   liveStats.mem,
-        mem_used_mb:   liveStats.mem_used_mb,
-        mem_total_mb:  data?.stats?.mem_total_mb,
-        disk_percent:  liveStats.disk,
-        disk_used_gb:  data?.stats?.disk_used_gb,
-        disk_total_gb: data?.stats?.disk_total_gb,
-        net_sent_mb:   liveStats.net_sent,
-        net_recv_mb:   liveStats.net_recv,
-        boot_timestamp: data?.stats?.boot_timestamp,
-      }
-    : data?.stats;
+  const s = liveStats ?? data?.stats;
   const cc = data?.customer_containers;
 
   return (

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, ClipboardList, Send, Loader, CheckCircle,
+  ArrowLeft, ClipboardList, Send, Loader, 
   XCircle, FileText, Eye, Download, Trash2, Ban, Lock,
 } from 'lucide-react';
 import api from '../../utils/api';
@@ -84,7 +84,7 @@ export default function DataSubjectRequestPage() {
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <button
+        <button aria-label="Back"
           onClick={() => navigate(-1)}
           className="p-2 rounded-lg hover:bg-panel-hover text-ink-muted hover:text-ink-primary transition-colors"
         >
@@ -120,8 +120,8 @@ export default function DataSubjectRequestPage() {
           <h2 className="text-sm font-semibold text-ink-primary">Submit a Data Subject Request</h2>
 
           <div>
-            <label className="block text-xs text-ink-muted mb-1">Request Type</label>
-            <select
+            <label htmlFor="data-subject-request-request-type" className="block text-xs text-ink-muted mb-1">Request Type</label>
+            <select id="data-subject-request-request-type"
               value={formData.request_type}
               onChange={(e) => setFormData({ ...formData, request_type: e.target.value })}
               className="w-full px-3 py-2 rounded-lg bg-panel-surface border border-panel-subtle
@@ -137,8 +137,8 @@ export default function DataSubjectRequestPage() {
           </div>
 
           <div>
-            <label className="block text-xs text-ink-muted mb-1">Description</label>
-            <textarea
+            <label htmlFor="data-subject-request-description" className="block text-xs text-ink-muted mb-1">Description</label>
+            <textarea id="data-subject-request-description"
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
               placeholder="Please describe your request in detail…"

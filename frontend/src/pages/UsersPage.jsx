@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createColumnHelper } from '@tanstack/react-table';
 import { toast } from 'sonner';
-import api from '../utils/api';
+import api, { loadPages } from '../utils/api';
 import { fmtDate } from '../utils/dates';
 import DataTable from '../components/DataTable';
 import { Users, Trash2, RefreshCw } from 'lucide-react';
@@ -23,8 +23,7 @@ export default function UsersPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/api/users/');
-      setUsers(data);
+      await loadPages('/api/users/', rows => { setUsers(rows); setLoading(false); });
     } catch {
       toast.error('Failed to load users');
     } finally {
@@ -99,7 +98,7 @@ export default function UsersPage() {
           >
             {row.original.is_suspended ? 'Unsuspend' : 'Suspend'}
           </button>
-          <button
+          <button aria-label={`Delete ${row.original.username}`}
             onClick={() => setDeleting(row.original.id)}
             className="text-ink-muted hover:text-bad transition-colors p-1 rounded"
           >
@@ -108,6 +107,7 @@ export default function UsersPage() {
         </div>
       ),
     }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the handlers only use setters and fixed URLs
   ], []);
 
   return (
@@ -116,7 +116,7 @@ export default function UsersPage() {
         <h1 className="text-xl font-bold text-ink-primary flex items-center gap-2">
           <Users size={20} /> Users
         </h1>
-        <button onClick={load} disabled={loading} className="btn-ghost">
+        <button aria-label="Refresh" onClick={load} disabled={loading} className="btn-ghost">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
       </div>

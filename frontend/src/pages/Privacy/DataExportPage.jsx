@@ -6,7 +6,10 @@ import {
 } from 'lucide-react';
 import api from '../../utils/api';
 
+const CONFIRMATION = 'DELETE MY ACCOUNT';
+
 export default function DataExportPage() {
+  const [password, setPassword] = useState('');
   const navigate = useNavigate();
   const [exporting, setExporting] = useState(null); // 'json' | 'csv' | null
   const [erasing, setErasing] = useState(false);
@@ -41,17 +44,18 @@ export default function DataExportPage() {
   };
 
   const requestErasure = async () => {
-    if (confirmErasure !== 'DELETE') {
-      setError('Please type DELETE to confirm.');
+    if (confirmErasure !== CONFIRMATION) {
+      setError(`Please type ${CONFIRMATION} to confirm.`);
       return;
     }
     setErasing(true);
     setError(null);
     setMessage(null);
     try {
-      const res = await api.post('/api/compliance/erasure');
+      const res = await api.post('/api/compliance/erasure', { confirmation: confirmErasure, password });
       setMessage(res.data.message || 'Erasure requested. Your account will be deleted in 7 days unless cancelled.');
       setConfirmErasure('');
+      setPassword('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to request erasure.');
     } finally {
@@ -63,7 +67,7 @@ export default function DataExportPage() {
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <button
+        <button aria-label="Back"
           onClick={() => navigate(-1)}
           className="p-2 rounded-lg hover:bg-panel-hover text-ink-muted hover:text-ink-primary transition-colors"
         >
@@ -156,21 +160,33 @@ export default function DataExportPage() {
         </div>
 
         <div className="space-y-3">
-          <label className="block text-sm text-ink-primary">
-            Type <span className="font-mono text-brand">DELETE</span> to confirm:
+          <label htmlFor="erasure-password" className="block text-sm text-ink-primary">Your password</label>
+          <input
+            id="erasure-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg bg-panel-surface border border-panel-subtle
+                       text-ink-primary text-sm
+                       focus:outline-none focus:ring-2 focus:ring-error/50 focus:border-error/50"
+          />
+          <label htmlFor="erasure-confirm" className="block text-sm text-ink-primary">
+            Type <span className="font-mono text-brand">{CONFIRMATION}</span> to confirm:
           </label>
           <input
+            id="erasure-confirm"
             type="text"
             value={confirmErasure}
             onChange={(e) => setConfirmErasure(e.target.value)}
-            placeholder="Type DELETE to confirm"
+            placeholder={CONFIRMATION}
             className="w-full px-3 py-2 rounded-lg bg-panel-surface border border-panel-subtle
                        text-ink-primary placeholder-ink-muted text-sm
                        focus:outline-none focus:ring-2 focus:ring-error/50 focus:border-error/50"
           />
           <button
             onClick={requestErasure}
-            disabled={erasing || confirmErasure !== 'DELETE'}
+            disabled={erasing || !password || confirmErasure !== CONFIRMATION}
             className="flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-medium
                        bg-error hover:bg-error/80 text-white transition-colors
                        disabled:opacity-50 disabled:cursor-not-allowed"

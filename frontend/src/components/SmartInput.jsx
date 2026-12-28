@@ -16,7 +16,7 @@
  *   required                    bool
  *   className                   extra classes on wrapper
  */
-import { useState, useRef } from 'react';
+import { useId, useState, useRef } from 'react';
 import { AlertCircle, AlertTriangle, Lightbulb, CheckCircle, Eye, EyeOff } from 'lucide-react';
 import { useLiveValidation } from '../hooks/useLiveValidation';
 import { useAutoSuggest }    from '../hooks/useAutoSuggest';
@@ -71,6 +71,7 @@ export default function SmartInput({
 }) {
   const [touched, setTouched]     = useState(false);
   const [showPwd, setShowPwd]     = useState(false);
+  const id = useId();
   const inputRef                  = useRef(null);
   const wrapRef                   = useRef(null);
 
@@ -93,7 +94,7 @@ export default function SmartInput({
   return (
     <div className={`relative space-y-1 ${className}`} ref={wrapRef}>
       {label && (
-        <label className="block text-sm font-medium text-gray-300">
+        <label htmlFor={id} className="block text-sm font-medium text-gray-300">
           {label}
           {required && <span className="text-red-400 ml-1">*</span>}
         </label>
@@ -101,7 +102,7 @@ export default function SmartInput({
 
       {/* Input row */}
       <div className="relative">
-        <input
+        <input id={id} aria-label={label ? undefined : placeholder}
           ref={inputRef}
           type={inputType}
           value={value}
@@ -121,7 +122,7 @@ export default function SmartInput({
         {/* Right icon */}
         <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
           {type === 'password' && (
-            <button type="button" onClick={() => setShowPwd(s => !s)}
+            <button aria-label={showPwd ? 'Hide password' : 'Show password'} type="button" onClick={() => setShowPwd(s => !s)}
               className="text-gray-500 hover:text-gray-300">
               {showPwd ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>

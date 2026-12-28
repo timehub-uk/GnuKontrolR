@@ -2,12 +2,6 @@ import { useState, useRef } from 'react';
 import { Shield, FolderOpen, FileText, ChevronRight, Eye, Lock, AlertCircle, Loader } from 'lucide-react';
 import api from '../utils/api';
 
-const TEXT_EXTS = new Set([
-  '.php','.html','.htm','.js','.jsx','.ts','.tsx',
-  '.css','.scss','.json','.xml','.yaml','.yml','.toml',
-  '.env','.ini','.conf','.txt','.md','.sh','.py',
-  '.rb','.java','.go','.rs','.sql','.log','.htaccess',
-]);
 
 export default function AdminContentPage() {
   const [pin, setPin]             = useState('');
@@ -119,8 +113,8 @@ export default function AdminContentPage() {
         </div>
 
         <div className="card space-y-4">
-          <label className="block text-sm text-gray-400">Support PIN</label>
-          <input
+          <label htmlFor="admin-content-support-pin" className="block text-sm text-gray-400">Support PIN</label>
+          <input id="admin-content-support-pin"
             ref={pinInputRef}
             type="password"
             inputMode="numeric"

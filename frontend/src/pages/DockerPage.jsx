@@ -1,42 +1,22 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../utils/api';
+import { toast } from 'sonner';
 import {
-  Container, Play, Square, RotateCcw, Trash2, Terminal,
+  Container, Play, Square, RotateCcw, OctagonX, Hammer, Terminal,
   RefreshCw, Network, ChevronDown, ChevronRight, Loader,
   AlertCircle, Plug, Shield,
 } from 'lucide-react';
 
 // ── Port parser ───────────────────────────────────────────────────────────────
-// The Docker API returns Ports as an array of objects OR a CLI-style string:
-//   Array:  [{"IP":"127.0.0.1","PrivatePort":22,"PublicPort":13200,"Type":"tcp"}]
-//   String: "0.0.0.0:32768->80/tcp, 127.0.0.1:9000->9000/tcp"
-// Output: [{ ip, host_port, container_port, proto }]
+// Docker lists {IP, PrivatePort, PublicPort, Type}, without PublicPort for ports
+// that are only open inside the Docker network.
 function parsePorts(raw) {
-  if (!raw || raw === '—') return [];
-  // Array format (Docker API JSON)
-  if (Array.isArray(raw)) {
-    return raw.map(p => ({
-      ip:              p.IP || '',
-      host_port:       String(p.PublicPort || ''),
-      container_port:  String(p.PrivatePort || ''),
-      proto:           p.Type || '',
-    }));
-  }
-  // String format (legacy CLI-style)
-  return raw.split(',').map(s => s.trim()).filter(Boolean).map(seg => {
-    const arrow = seg.indexOf('->');
-    if (arrow === -1) return { ip: '', host_port: seg, container_port: '', proto: '' };
-    const left  = seg.slice(0, arrow);
-    const right = seg.slice(arrow + 2);
-    const slashIdx = right.lastIndexOf('/');
-    const container_port = slashIdx >= 0 ? right.slice(0, slashIdx) : right;
-    const proto          = slashIdx >= 0 ? right.slice(slashIdx + 1) : '';
-    const colonIdx = left.lastIndexOf(':');
-    const ip        = colonIdx >= 0 ? left.slice(0, colonIdx) : '';
-    const host_port = colonIdx >= 0 ? left.slice(colonIdx + 1) : left;
-    const ip_display = (!ip || ip === '0.0.0.0' || ip === '::' || ip === ':::') ? '0.0.0.0' : ip;
-    return { ip: ip_display, host_port, container_port, proto };
-  });
+  return (raw || []).filter(p => p.PublicPort).map(p => ({
+    ip:             p.IP || '',
+    host_port:      p.PublicPort,
+    container_port: p.PrivatePort,
+    proto:          p.Type || '',
+  }));
 }
 
 function PortsCell({ raw, serverIp }) {
@@ -211,9 +191,6 @@ export default function DockerPage() {
     } catch { /* non-fatal */ }
   }, []);
 
-  // Extract total memory from any stats entry (all share the same host total)
-  const totalMem = Object.values(stats)[0]?.MemUsage?.split(' / ')[1] ?? null;
-
   // Return only the "used" portion, stripping the "/ total" part
   const memUsed = name => {
     const raw = stats[name]?.MemUsage;
@@ -229,13 +206,21 @@ export default function DockerPage() {
   }, [loadStats]);
 
   const action = async (domain, act) => {
-    await api.post(`/api/docker/containers/${domain}/action`, { action: act });
+    try {
+      await api.post(`/api/docker/containers/${domain}/action`, { action: act });
+    } catch (e) {
+      toast.error(e.response?.data?.detail || `Could not ${act} ${domain}`);
+    }
     load();
   };
 
   const viewLogs = async domain => {
-    const { data } = await api.get(`/api/docker/containers/${domain}/logs?tail=200`);
-    setLogs({ show: true, domain, content: data.logs });
+    try {
+      const { data } = await api.get(`/api/docker/containers/${domain}/logs?tail=200`);
+      setLogs({ show: true, domain, content: data.logs });
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Could not load the logs');
+    }
   };
 
   const toggleExpand = domain =>
@@ -248,9 +233,16 @@ export default function DockerPage() {
     return 'badge-yellow';
   };
 
-  // Extract the domain slug from the container name (site_example_com → example.com)
-  const domainOf = name =>
-    (name || '').replace(/^\//, '').replace(/^site_/, '').replace(/_/g, '.');
+  const rebuild = async c => {
+    if (!confirm(`Rebuild the container of ${c.domain}? The site is offline for about a minute. Its files, databases and backups are kept.`)) return;
+    try {
+      await api.post(`/api/domains/${c.domain_id}/rebuild`);
+      toast.success(`Rebuilding ${c.domain}`);
+      setTimeout(load, 15000);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Could not rebuild the site');
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -265,19 +257,13 @@ export default function DockerPage() {
 
       <div className="card text-xs text-gray-400 bg-blue-900/10 border-blue-800 flex items-center justify-between gap-4">
         <span>
-          Each domain runs in its own isolated Docker container with memory/CPU limits,
-          read-only filesystem, and a separate network namespace. Every service is
-          assigned its own globally unique host port — no two customers ever share a port.
+          Each domain runs in its own Docker container with memory and CPU limits.
+          Published ports are unique to one site and reachable from this server only.
         </span>
-        {totalMem && (
-          <span className="shrink-0 font-mono text-gray-300 bg-panel-700 px-2.5 py-1 rounded-lg border border-panel-600 whitespace-nowrap">
-            Host RAM: <span className="text-white font-semibold">{totalMem}</span>
-          </span>
-        )}
       </div>
 
       {/* Container table */}
-      <div className="card p-0 overflow-hidden">
+      <div className="card p-0 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-panel-700 text-gray-400 text-xs uppercase">
             <tr>
@@ -291,15 +277,14 @@ export default function DockerPage() {
               <tr><td colSpan={8} className="text-center py-8 text-gray-500">Loading…</td></tr>
             ) : containers.length === 0 ? (
               <tr><td colSpan={8} className="text-center py-8 text-gray-500">No containers found</td></tr>
-            ) : containers.map((c, i) => {
-              const rawName = c.Names || c.Name || '';
-              const domain  = domainOf(rawName);
+            ) : containers.map(c => {
+              const rawName = c.name;
               const isOpen  = expanded[rawName];
               return [
                 // Main row
                 <tr key={rawName} className="hover:bg-panel-700/50">
                   <td className="px-3 py-3">
-                    <button
+                    {c.domain && <button
                       onClick={() => toggleExpand(rawName)}
                       className="text-gray-500 hover:text-gray-300"
                       title="Port assignments"
@@ -307,7 +292,7 @@ export default function DockerPage() {
                       {isOpen
                         ? <ChevronDown size={13} />
                         : <ChevronRight size={13} />}
-                    </button>
+                    </button>}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-white">{rawName}</td>
                   <td className="px-4 py-3 text-gray-400 text-xs truncate max-w-xs">{c.Image || '—'}</td>
@@ -329,7 +314,8 @@ export default function DockerPage() {
                       <button title="Stop"    onClick={() => action(rawName, 'stop')}    className="text-yellow-500 hover:text-yellow-300"><Square size={13} /></button>
                       <button title="Restart" onClick={() => action(rawName, 'restart')} className="text-blue-400 hover:text-blue-200"><RotateCcw size={13} /></button>
                       <button title="Logs"    onClick={() => viewLogs(rawName)}          className="text-gray-400 hover:text-white"><Terminal size={13} /></button>
-                      <button title="Remove"  onClick={() => action(rawName, 'kill')}    className="text-gray-600 hover:text-red-400"><Trash2 size={13} /></button>
+                      <button title="Force stop" onClick={() => action(rawName, 'kill')} className="text-gray-600 hover:text-red-400"><OctagonX size={13} /></button>
+                      {c.domain && <button title="Rebuild with the current image" onClick={() => rebuild(c)} className="text-gray-400 hover:text-white"><Hammer size={13} /></button>}
                     </div>
                   </td>
                 </tr>,
@@ -339,7 +325,7 @@ export default function DockerPage() {
                   <tr key={rawName + '_ports'} className="bg-panel-800/60">
                     <td />
                     <td colSpan={7} className="px-4 py-3">
-                      <PortAssignmentsPanel domain={domain} />
+                      <PortAssignmentsPanel domain={c.domain} />
                     </td>
                   </tr>
                 ),

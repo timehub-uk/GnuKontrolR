@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { ShieldCheck, Plus, Download, Upload, Globe, AlertTriangle, CheckCircle } from 'lucide-react';
+import { ShieldCheck, Upload, Globe, AlertTriangle, CheckCircle } from 'lucide-react';
 import api from '../utils/api';
 
 export default function SslPage() {
@@ -12,7 +12,7 @@ export default function SslPage() {
   const [error,     setError]     = useState('');
 
   useEffect(() => {
-    api.get('/api/domains').then(r => {
+    api.get('/api/domains/').then(r => {
       const list = r.data?.domains || r.data || [];
       setDomains(list);
       if (list.length) setDomain(list[0].name || list[0]);
@@ -20,7 +20,7 @@ export default function SslPage() {
   }, []);
 
   const handleUpload = async () => {
-    if (!domain || (!cert && !key)) return;
+    if (!domain || !cert || !key) return;
     setUploading(true); setError(''); setMsg('');
     try {
       await api.post(`/api/container/${domain}/secure/ssl`, { cert, key });
@@ -31,10 +31,6 @@ export default function SslPage() {
     } finally { setUploading(false); }
   };
 
-  const handleDownload = (filetype) => {
-    window.open(`/api/container/${domain}/ssl/download/${filetype}`, '_blank');
-  };
-
   return (
     <div className="space-y-5">
       <div>
@@ -42,7 +38,7 @@ export default function SslPage() {
           <ShieldCheck size={20} className="text-brand" /> SSL / TLS
         </h1>
         <p className="text-[13px] text-ink-muted mt-0.5">
-          Certificates are issued via Traefik + Let's Encrypt automatically. Manual upload and download also supported.
+          Certificates are issued via Traefik + Let's Encrypt automatically. You can also upload your own.
         </p>
       </div>
 
@@ -61,6 +57,7 @@ export default function SslPage() {
           <Globe size={15} className="text-ink-muted" />
           <h2 className="text-[13px] font-semibold text-ink-primary">Domain</h2>
           <select
+            aria-label="Domain"
             value={domain}
             onChange={e => { setDomain(e.target.value); setMsg(''); setError(''); }}
             className="input w-56 ml-auto"
@@ -72,32 +69,6 @@ export default function SslPage() {
             })}
           </select>
         </div>
-
-        {/* Download buttons */}
-        <div>
-          <p className="text-[11px] text-ink-muted uppercase tracking-wide font-semibold mb-2">Download Certificate Files</p>
-          <div className="flex gap-2 flex-wrap">
-            <button
-              onClick={() => handleDownload('cert')}
-              disabled={!domain}
-              className="btn-ghost flex items-center gap-1.5 text-xs py-1.5 px-3"
-            >
-              <Download size={12} /> Download Certificate (.crt)
-            </button>
-            <button
-              onClick={() => handleDownload('key')}
-              disabled={!domain}
-              className="btn-ghost flex items-center gap-1.5 text-xs py-1.5 px-3"
-            >
-              <Download size={12} /> Download Private Key (.key)
-            </button>
-          </div>
-          <p className="text-[11px] text-ink-muted mt-1.5">
-            Keys are stored securely inside each domain's container at <code className="text-ink-secondary">/var/config/ssl/</code> — never on the main system.
-          </p>
-        </div>
-
-        <hr className="border-panel-border" />
 
         {/* Upload section */}
         <div>
@@ -116,8 +87,9 @@ export default function SslPage() {
           )}
           <div className="space-y-3">
             <div>
-              <label className="block text-[11px] text-ink-muted mb-1">Certificate (PEM)</label>
+              <label htmlFor="ssl-cert" className="block text-[11px] text-ink-muted mb-1">Certificate (PEM)</label>
               <textarea
+                id="ssl-cert"
                 value={cert}
                 onChange={e => setCert(e.target.value)}
                 className="input font-mono text-xs"
@@ -126,8 +98,9 @@ export default function SslPage() {
               />
             </div>
             <div>
-              <label className="block text-[11px] text-ink-muted mb-1">Private Key (PEM)</label>
+              <label htmlFor="ssl-key" className="block text-[11px] text-ink-muted mb-1">Private Key (PEM)</label>
               <textarea
+                id="ssl-key"
                 value={key}
                 onChange={e => setKey(e.target.value)}
                 className="input font-mono text-xs"
@@ -137,7 +110,7 @@ export default function SslPage() {
             </div>
             <button
               onClick={handleUpload}
-              disabled={uploading || !domain || (!cert && !key)}
+              disabled={uploading || !domain || !cert || !key}
               className="btn-primary flex items-center gap-1.5 text-sm"
             >
               <Upload size={13} />
@@ -145,26 +118,6 @@ export default function SslPage() {
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Certificate table — populated when Let's Encrypt certs are tracked */}
-      <div className="panel overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-panel-border">
-              {['Domain', 'Issuer', 'Expires', 'Auto-renew', 'Status', 'Actions'].map(h => (
-                <th key={h} className="tbl-head">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td colSpan={6} className="text-center py-10 text-ink-muted text-sm">
-                Certificate tracking coming soon — Let's Encrypt certs auto-renew via Traefik.
-              </td>
-            </tr>
-          </tbody>
-        </table>
       </div>
     </div>
   );

@@ -3,7 +3,7 @@
  * Results cached 6 hours on the backend.
  */
 import { useState, useEffect } from 'react';
-import { Flame, Search, RefreshCw, Loader, ExternalLink, AlertTriangle, Shield } from 'lucide-react';
+import { Flame, Search, RefreshCw, Loader, ExternalLink, AlertTriangle } from 'lucide-react';
 import api from '../utils/api';
 
 const SEVERITY_STYLES = {
@@ -47,6 +47,7 @@ export default function CveFeed() {
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- later loads start from the search form
   useEffect(() => { load(); }, []);
 
   const handleSearch = (e) => {
@@ -71,13 +72,13 @@ export default function CveFeed() {
 
       {/* Search bar */}
       <form onSubmit={handleSearch} className="flex gap-2 flex-wrap">
-        <input
+        <input aria-label="Search CVEs (e.g. apache, wordpress, nginx)"
           value={keyword}
           onChange={e => setKeyword(e.target.value)}
           placeholder="Search CVEs (e.g. apache, wordpress, nginx)"
           className="input flex-1 min-w-48 text-sm"
         />
-        <select
+        <select aria-label="Severity"
           value={severity}
           onChange={e => setSeverity(e.target.value)}
           className="input w-36 text-sm"

@@ -54,7 +54,7 @@ export default function Toggle({
   return (
     <div className="flex items-start gap-3">
       {/* Track */}
-      <button
+      <button aria-label={label}
         type="button"
         role="switch"
         aria-checked={checked}

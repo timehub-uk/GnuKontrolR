@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createColumnHelper } from '@tanstack/react-table';
 import { toast } from 'sonner';
-import api from '../utils/api';
+import api, { loadPages } from '../utils/api';
 import { fmtDate } from '../utils/dates';
 import DataTable from '../components/DataTable';
 import { Globe, Plus, Trash2, RefreshCw, RefreshCcw, RotateCcw, Crown } from 'lucide-react';
@@ -82,7 +82,7 @@ function ResetDnsDialog({ domain, onConfirm, onCancel, resetting }) {
       {/* Unlock slider */}
       <div className="flex items-center gap-3">
         <label className="relative inline-flex items-center cursor-pointer">
-          <input
+          <input aria-label="Unlock the reset button"
             type="checkbox"
             checked={unlocked}
             onChange={e => setUnlocked(e.target.checked)}
@@ -136,8 +136,7 @@ export default function DomainsPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/api/domains/');
-      setDomains(data);
+      await loadPages('/api/domains/', rows => { setDomains(rows); setLoading(false); });
     } catch {
       toast.error('Failed to load domains');
     } finally {
@@ -302,6 +301,7 @@ export default function DomainsPage() {
         </div>
       ),
     }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the handlers only use setters and fixed URLs
   ], [syncing, settingMaster, isSuperAdmin]);
 
   return (
@@ -311,7 +311,7 @@ export default function DomainsPage() {
           <Globe size={20} /> Domains
         </h1>
         <div className="flex gap-2">
-          <button onClick={load} className="btn-ghost" disabled={loading}>
+          <button aria-label="Refresh" onClick={load} className="btn-ghost" disabled={loading}>
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
           <button onClick={() => setShowForm(s => !s)} className="btn-primary flex items-center gap-2">
@@ -338,9 +338,9 @@ export default function DomainsPage() {
         <div className="card">
           <h2 className="text-sm font-semibold text-ink-primary mb-4">Add New Domain</h2>
           <form onSubmit={addDomain} className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <input className="input" placeholder="example.com" value={form.name}
+            <input aria-label="example.com" className="input" placeholder="example.com" value={form.name}
               onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required />
-            <select className="input" value={form.domain_type}
+            <select aria-label="Domain type" className="input" value={form.domain_type}
               onChange={e => setForm(f => ({ ...f, domain_type: e.target.value }))}>
               <option value="main">Main Domain</option>
               <option value="addon">Addon Domain</option>
@@ -348,7 +348,7 @@ export default function DomainsPage() {
               <option value="parked">Parked</option>
               <option value="redirect">Redirect</option>
             </select>
-            <select className="input" value={form.php_version}
+            <select aria-label="PHP version" className="input" value={form.php_version}
               onChange={e => setForm(f => ({ ...f, php_version: e.target.value }))}>
               {['8.3','8.2','8.1','8.0','7.4'].map(v => <option key={v}>{v}</option>)}
             </select>

@@ -14,7 +14,7 @@
  *   2. Private key shown once with download button
  *   3. Connection card with per-client instructions (FileZilla / WinSCP / Cyberduck)
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useId } from 'react';
 import api from '../utils/api';
 
 // ── Custom app logos (SVG) ─────────────────────────────────────────────────────
@@ -322,13 +322,14 @@ function Badge({ children, color = 'gray' }) {
 }
 
 function Field({ label, value, onChange, type = 'text', mono = false, readOnly = false, help }) {
+  const id = useId();
   const [show, setShow] = useState(false);
   const isPass = type === 'password';
   return (
     <div className="space-y-1">
-      <label className="text-xs text-gray-500">{label}</label>
+      <label htmlFor={id} className="text-xs text-gray-500">{label}</label>
       <div className="relative flex">
-        <input
+        <input id={id}
           type={isPass && !show ? 'password' : 'text'}
           value={value}
           onChange={e => onChange?.(e.target.value)}
@@ -361,7 +362,7 @@ function CopyButton({ text }) {
 
 // ── Install modal ─────────────────────────────────────────────────────────────
 
-function InstallModal({ app, domains, onClose, onDone }) {
+function InstallModal({ app, domains, onClose }) {
   const [domain,      setDomain]      = useState(domains[0] ?? '');
   const [installPath, setInstallPath] = useState('/');
   const [siteTitle,   setSiteTitle]   = useState('My Site');
@@ -374,7 +375,6 @@ function InstallModal({ app, domains, onClose, onDone }) {
 
   const [phase,      setPhase]      = useState('form');  // form | progress | done | error
   const [messages,   setMessages]   = useState([]);
-  const [jobId,      setJobId]      = useState(null);
   const [result,     setResult]     = useState(null);
   const [generated,  setGenerated]  = useState(null);
   const [vdns,       setVdns]       = useState(null);
@@ -407,7 +407,6 @@ function InstallModal({ app, domains, onClose, onDone }) {
         db_pass:     dbPass,
       });
       const jid = r.data.job_id;
-      setJobId(jid);
       setGenerated(r.data.generated ?? null);
       setVdns(r.data.vdns ?? null);
 
@@ -451,8 +450,8 @@ function InstallModal({ app, domains, onClose, onDone }) {
           {/* ── FORM phase ─────────────────────────────────────────────── */}
           {phase === 'form' && (<>
             <div className="space-y-1">
-              <label className="text-xs text-gray-500">Domain</label>
-              <select className="input w-full text-sm" value={domain} onChange={e => setDomain(e.target.value)}>
+              <label htmlFor="marketplace-domain" className="text-xs text-gray-500">Domain</label>
+              <select id="marketplace-domain" className="input w-full text-sm" value={domain} onChange={e => setDomain(e.target.value)}>
                 {domains.map(d => <option key={d} value={d}>{d}</option>)}
               </select>
             </div>
@@ -764,8 +763,8 @@ function SftpTab({ domains }) {
     <div className="space-y-5">
       {/* Domain selector */}
       <div className="card flex items-center gap-4">
-        <label className="text-sm text-gray-400 shrink-0">Domain</label>
-        <select className="input flex-1" value={domain} onChange={e => setDomain(e.target.value)}>
+        <label htmlFor="marketplace-domain-2" className="text-sm text-gray-400 shrink-0">Domain</label>
+        <select id="marketplace-domain-2" className="input flex-1" value={domain} onChange={e => setDomain(e.target.value)}>
           {domains.map(d => <option key={d} value={d}>{d}</option>)}
         </select>
         {info && (
@@ -913,7 +912,7 @@ function InstalledAppsTab({ domains }) {
       {/* Domain selector */}
       <div className="flex items-center gap-3">
         <span className="text-sm text-gray-400">Domain:</span>
-        <select className="input w-fit"
+        <select aria-label="Domain" className="input w-fit"
           value={domain} onChange={e => setDomain(e.target.value)}>
           {domains.map(d => <option key={d}>{d}</option>)}
         </select>
@@ -1029,7 +1028,7 @@ export default function MarketplacePage() {
 
   useEffect(() => {
     api.get('/api/marketplace/apps').then(r => setCatalog(r.data ?? {})).catch(() => {});
-    api.get('/api/domains').then(r => {
+    api.get('/api/domains/').then(r => {
       const d = (r.data?.domains ?? r.data ?? []).map(x => x.name ?? x.domain ?? x).filter(Boolean);
       setDomains(d);
     }).catch(() => {});

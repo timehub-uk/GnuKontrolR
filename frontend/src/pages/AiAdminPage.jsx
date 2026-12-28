@@ -251,13 +251,13 @@ export default function AiAdminPage() {
 
         {/* Manual block input */}
         <div className="flex gap-2 flex-wrap">
-          <input
+          <input aria-label="User ID to block"
             className="input flex-1 min-w-[140px] text-sm"
             placeholder="User ID to block"
             value={blockUserId}
             onChange={e => setBlockUserId(e.target.value)}
           />
-          <input
+          <input aria-label="TTL (s, opt.)"
             className="input w-28 text-sm"
             placeholder="TTL (s, opt.)"
             type="number"

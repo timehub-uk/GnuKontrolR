@@ -1,10 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { HardDrive, History, Plus, Trash2, Download, RefreshCw, AlertTriangle, Globe, Database, FolderOpen, PackageOpen, ArchiveRestore, Upload } from 'lucide-react';
-import api, { getAccessToken } from '../utils/api';
+import api from '../utils/api';
 import ConfigBackupsPanel from '../components/ConfigBackupsPanel';
-import BackupProgressCard from '../components/BackupProgressCard';
-import RecoveryCard from '../components/RecoveryCard';
-import UploadRecoveryCard from '../components/UploadRecoveryCard';
 
 const BACKUP_TYPES = [
   { id: 'website', label: 'Full Website',   icon: Globe,        desc: 'Web files + database dump' },
@@ -35,15 +32,16 @@ export default function BackupsPage() {
   const [loadingList,   setLoadingList]   = useState(false);
   const [deleteConfirm,  setDeleteConfirm]  = useState(null);
   const [error,          setError]          = useState('');
-  const [activeJob,      setActiveJob]      = useState(null);
-  const [recoveryFile,   setRecoveryFile]   = useState(null);   // filename string → opens RecoveryCard
-  const [showUpload,     setShowUpload]     = useState(false);  // → opens UploadRecoveryCard
+  const [msg,            setMsg]            = useState('');
+  const [busy,           setBusy]           = useState('');     // label of the running step
+  const [restoreConfirm, setRestoreConfirm] = useState(null);   // filename
+  const fileInput = useRef(null);
 
   useEffect(() => {
-    api.get('/api/domains').then(r => {
+    api.get('/api/domains/').then(r => {
       const list = r.data?.domains || r.data || [];
       setDomains(list);
-      if (list.length && !selectedDomain) setSelectedDomain(list[0].name || list[0]);
+      if (list.length) setSelectedDomain(list[0].name || list[0]);
     }).catch(() => {});
   }, []);
 
@@ -61,15 +59,28 @@ export default function BackupsPage() {
     if (tab === 'fullsite') loadBackups();
   }, [tab, selectedDomain, loadBackups]);
 
-  const handleCreate = async () => {
+  const base = `/api/container/${selectedDomain}/site-backup`;
+
+  // Run one long step at a time, then show the new list
+  const run = async (label, failure, action) => {
     setError('');
+    setMsg('');
+    setBusy(label);
     try {
-      const r = await api.post(`/api/container/${selectedDomain}/site-backup/create`, { type: backupType });
-      setActiveJob({ jobId: r.data.job_id, backupType });
+      await action();
+      loadBackups();
     } catch (e) {
-      setError(e?.response?.data?.detail || 'Backup creation failed');
+      const { detail, error: reason } = e?.response?.data ?? {};
+      setError(detail || reason || failure);
+    } finally {
+      setBusy('');
     }
   };
+
+  const handleCreate = () => run('Creating…', 'Backup creation failed', async () => {
+    await api.post(`${base}/create`, { type: backupType });
+    setMsg('Backup created.');
+  });
 
   const handleDelete = async (filename) => {
     setError('');
@@ -83,14 +94,9 @@ export default function BackupsPage() {
   };
 
   const handleDownload = async (filename) => {
-    const token = getAccessToken() || '';
     try {
-      const resp = await fetch(`/api/container/${selectedDomain}/site-backup/download/${filename}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) { setError('Download failed: not authenticated'); return; }
-      const blob = await resp.blob();
-      const url  = URL.createObjectURL(blob);
+      const { data } = await api.get(`${base}/download/${filename}`, { responseType: 'blob' });
+      const url  = URL.createObjectURL(data);
       const a    = document.createElement('a');
       a.href     = url;
       a.download = filename;
@@ -101,34 +107,26 @@ export default function BackupsPage() {
     }
   };
 
-  const handleJobClose = () => {
-    setActiveJob(null);
-    loadBackups();
+  const handleUpload = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
+    await run('Uploading…', 'Upload failed', async () => {
+      await api.post(`${base}/upload`, form);
+      setMsg('Backup uploaded. Choose Restore in the list to use it.');
+    });
   };
+
+  const handleRestore = filename => run('Restoring…', 'Restore failed', async () => {
+    setRestoreConfirm(null);
+    const { data } = await api.post(`${base}/restore/${filename}`);
+    setMsg(`Restored from ${filename}: ${data.restored.join(', ')}.`);
+  });
 
   return (
     <div className="space-y-5">
-      {activeJob && (
-        <BackupProgressCard
-          domain={selectedDomain}
-          jobId={activeJob.jobId}
-          backupType={activeJob.backupType}
-          onClose={handleJobClose}
-        />
-      )}
-      {recoveryFile && (
-        <RecoveryCard
-          domain={selectedDomain}
-          filename={recoveryFile}
-          onClose={() => { setRecoveryFile(null); loadBackups(); }}
-        />
-      )}
-      {showUpload && (
-        <UploadRecoveryCard
-          domain={selectedDomain}
-          onClose={() => { setShowUpload(false); loadBackups(); }}
-        />
-      )}
       <div>
         <h1 className="text-[20px] font-bold text-ink-primary">Backups</h1>
         <p className="text-[13px] text-ink-muted mt-0.5">Config snapshots and full-site archives per domain</p>
@@ -137,6 +135,7 @@ export default function BackupsPage() {
       {/* Domain selector + tabs */}
       <div className="flex items-center gap-3 flex-wrap">
         <select
+          aria-label="Domain"
           value={selectedDomain}
           onChange={e => { setSelectedDomain(e.target.value); setError(''); setMsg(''); }}
           className="input w-56"
@@ -205,26 +204,51 @@ export default function BackupsPage() {
                 <RefreshCw size={13} className={loadingList ? 'animate-spin' : ''} />
                 Refresh
               </button>
+              <input ref={fileInput} type="file" accept=".gz,.tgz" hidden aria-label="Backup file" onChange={handleUpload} />
               <button
-                onClick={() => setShowUpload(true)}
-                disabled={!selectedDomain}
+                onClick={() => fileInput.current.click()}
+                disabled={!!busy || !selectedDomain}
                 className="btn-ghost flex items-center gap-1.5 py-1.5 px-3 text-xs border border-panel-border"
               >
-                <Upload size={13} /> Upload Recovery
+                <Upload size={13} /> Upload backup
               </button>
               <button
                 onClick={handleCreate}
-                disabled={!!activeJob || !selectedDomain}
+                disabled={!!busy || !selectedDomain}
                 className="btn-primary flex items-center gap-1.5 py-1.5 px-3 text-xs min-w-[140px]"
               >
-                <Plus size={13} /> Create {BACKUP_TYPES.find(b => b.id === backupType)?.label} Backup
+                {busy ? <RefreshCw size={13} className="animate-spin" /> : <Plus size={13} />}
+                {busy || `Create ${BACKUP_TYPES.find(b => b.id === backupType)?.label} Backup`}
               </button>
             </div>
           </div>
 
           {error && (
             <div className="flex items-center gap-2 text-bad-light bg-bad/10 border border-bad/20 rounded-lg px-4 py-2.5 text-sm">
-              <AlertTriangle size={14} /> {error}
+              <AlertTriangle size={14} /> <span role="alert">{error}</span>
+            </div>
+          )}
+
+          {msg && (
+            <p role="status" className="text-ok-light bg-ok/10 border border-ok/20 rounded-lg px-4 py-2.5 text-sm">{msg}</p>
+          )}
+
+          {restoreConfirm && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+              <div role="alertdialog" aria-modal="true" aria-labelledby="restore-title" className="bg-panel-card border border-panel-border rounded-xl p-6 max-w-sm w-full mx-4 space-y-4">
+                <h3 id="restore-title" className="font-semibold text-ink-primary flex items-center gap-2">
+                  <AlertTriangle size={18} className="text-warn-light" /> Restore this backup?
+                </h3>
+                <p className="text-[13px] text-ink-secondary">
+                  The files and databases of {selectedDomain} are replaced with those
+                  in <span className="font-mono text-ink-primary">{restoreConfirm}</span>. Anything
+                  changed since then is lost, so make a new backup first if you may need it.
+                </p>
+                <div className="flex gap-2 justify-end">
+                  <button className="btn-ghost text-sm py-1.5 px-4" onClick={() => setRestoreConfirm(null)}>Cancel</button>
+                  <button className="btn-danger text-sm py-1.5 px-4" onClick={() => handleRestore(restoreConfirm)}>Restore</button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -314,11 +338,12 @@ export default function BackupsPage() {
                           <Download size={12} /> Download
                         </button>
                         <button
-                          onClick={() => setRecoveryFile(b.filename)}
+                          onClick={() => setRestoreConfirm(b.filename)}
+                          disabled={!!busy}
                           className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-ok-light bg-ok/10 hover:bg-ok/20 transition-colors"
                           title="Restore this backup"
                         >
-                          <ArchiveRestore size={12} /> Recover
+                          <ArchiveRestore size={12} /> Restore
                         </button>
                         <button
                           onClick={() => setDeleteConfirm(b.filename)}

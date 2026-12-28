@@ -185,8 +185,8 @@ export default function CronsPage() {
             </div>
             <div className="px-5 py-4 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-ink-muted mb-1">Schedule</label>
-                <input
+                <label htmlFor="crons-schedule" className="block text-xs font-medium text-ink-muted mb-1">Schedule</label>
+                <input id="crons-schedule"
                   value={form.schedule}
                   onChange={e => setForm(f => ({ ...f, schedule: e.target.value }))}
                   placeholder="0 2 * * *  or  @daily"
@@ -195,17 +195,17 @@ export default function CronsPage() {
                 <p className="text-[10px] text-ink-faint mt-1">min hour dom mon dow — e.g. <code className="text-brand-light">0 2 * * *</code> = daily at 2 AM</p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-ink-muted mb-1">Command</label>
-                <input
+                <label htmlFor="crons-command" className="block text-xs font-medium text-ink-muted mb-1">Command</label>
+                <input id="crons-command"
                   value={form.command}
                   onChange={e => setForm(f => ({ ...f, command: e.target.value }))}
-                  placeholder="/opt/gnukontrolr/setup.sh cmd_backup"
+                  placeholder="/opt/gnukontrolr/setup.sh backup"
                   className="w-full px-3 py-2 rounded-lg bg-panel-elevated border border-panel-border text-sm text-ink-primary placeholder:text-ink-faint focus:outline-none focus:border-brand/50 font-mono"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-ink-muted mb-1">Comment (optional)</label>
-                <input
+                <label htmlFor="crons-comment" className="block text-xs font-medium text-ink-muted mb-1">Comment (optional)</label>
+                <input id="crons-comment"
                   value={form.comment}
                   onChange={e => setForm(f => ({ ...f, comment: e.target.value }))}
                   placeholder="Daily backup cron"

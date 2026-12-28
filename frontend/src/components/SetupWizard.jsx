@@ -3,17 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import {
   Shield, ShieldCheck, Globe, BarChart3, HardDrive,
   RefreshCw, Server, Check, ChevronRight, ChevronLeft,
-  Sparkles, ExternalLink, Clock, Activity, Settings,
+  Sparkles, ExternalLink, Clock, Activity, 
   Eye, Loader, XCircle, CheckCircle, Smartphone, ClipboardList,
   Trash2, FileText, Key, Copy, Download,
 } from 'lucide-react';
-import api from '../utils/api';
+import api, { setAccessToken } from '../utils/api';
 import { toast } from 'sonner';
 
 const DIAGNOSTIC_ENDPOINTS = [
   { label: 'Auth / Session',    method: 'GET',  path: '/api/auth/me' },
   { label: 'User Profile',      method: 'GET',  path: '/api/users/me' },
-  { label: 'Domains',           method: 'GET',  path: '/api/domains' },
+  { label: 'Domains',           method: 'GET',  path: '/api/domains/' },
   { label: 'Server Services',   method: 'GET',  path: '/api/server/services' },
   { label: 'Server Stats',      method: 'GET',  path: '/api/server/stats' },
   { label: 'Panel Config',      method: 'GET',  path: '/api/server/panel-config' },
@@ -22,8 +22,8 @@ const DIAGNOSTIC_ENDPOINTS = [
   { label: 'Services Catalogue',method: 'GET',  path: '/api/services/catalogue' },
   { label: 'Notifications',     method: 'GET',  path: '/api/notifications' },
   { label: 'CVE Feed',          method: 'GET',  path: '/api/cve/recent?limit=1' },
-  { label: 'DNS Sync Status',   method: 'GET',  path: '/api/dns-sync/status' },
-  { label: 'Activity Log',      method: 'GET',  path: '/api/activity-log' },
+  { label: 'DNS Sync Status',   method: 'GET',  path: '/api/dns/ip-status' },
+  { label: 'Activity Log',      method: 'GET',  path: '/api/log/me' },
   { label: 'Setup Status',      method: 'GET',  path: '/api/setup/status' },
 ];
 
@@ -31,8 +31,8 @@ const STEPS = [
   {
     id: 'secrets',
     icon: Shield,
-    title: 'Change Default Secrets',
-    description: 'Update the admin password and generate a new JWT signing key.',
+    title: 'Change the Admin Password',
+    description: 'Replace the password that the installer created.',
     field: 'secrets_changed',
     interactive: true,
   },
@@ -59,7 +59,7 @@ const STEPS = [
     description: 'Check system metrics, container resource usage, and DNS query patterns.',
     field: 'grafana_done',
     interactive: false,
-    action: { label: 'Open Grafana', path: null, external: 'http://localhost:3001' },
+    action: { label: 'Open Grafana', path: null, external: '/grafana/' },
   },
   {
     id: 'backup_cron',
@@ -121,167 +121,65 @@ const STEPS = [
   },
 ];
 
-function SecretsStep({ onDone, stepState, markStep }) {
-  const [adminPassword, setAdminPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [jwtSecret, setJwtSecret] = useState('');
+function SecretsStep({ stepState }) {
+  const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
   const [saving, setSaving] = useState(false);
-  const [animating, setAnimating] = useState(false);
-  const [countdown, setCountdown] = useState(128);
-  const [manualMode, setManualMode] = useState(false);
 
-  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
-
-  const randomChar = () => {
-    const array = new Uint32Array(1);
-    window.crypto.getRandomValues(array);
-    return chars[array[0] % chars.length];
-  };
-
-  const randomString = (len) => {
-    let s = '';
-    for (let i = 0; i < len; i++) s += randomChar();
-    return s;
-  };
-
-  const generateKey = () => {
-    const len = 48;
-    let s = '';
-    for (let i = 0; i < len; i++) s += randomChar();
-    setJwtSecret(s);
-  };
-
-  const startAnimation = () => {
-    setAnimating(true);
-    setCountdown(128);
-    setJwtSecret(randomString(48));
-  };
-
-  useEffect(() => {
-    if (!animating) return;
-    const t = setTimeout(() => {
-      if (countdown <= 0) {
-        setAnimating(false);
-        generateKey();
-      } else {
-        setCountdown(c => c - 0.5);
-      }
-    }, 500);
-    return () => clearTimeout(t);
-  }, [animating, countdown]);
-
-  useEffect(() => {
-    if (!animating) return;
-    const r = setInterval(() => {
-      setJwtSecret(randomString(48));
-    }, 60);
-    return () => clearInterval(r);
-  }, [animating]);
-
-  useEffect(() => { if (!jwtSecret) startAnimation(); }, []);
-
-  const save = async () => {
-    if (adminPassword && adminPassword !== confirmPassword) {
+  const save = async e => {
+    e.preventDefault();
+    if (password !== repeat) {
       toast.error('Passwords do not match');
       return;
     }
     setSaving(true);
     try {
-      const { data } = await api.post('/api/setup/rotate-secrets', {
-        new_secret_key: jwtSecret,
-        new_password: adminPassword || undefined,
-      });
-      toast.success('Secrets updated. Panel will restart to apply the new JWT key.');
-      await markStep('secrets_changed', true);
-      onDone();
+      await api.post('/api/setup/admin-password', { new_password: password });
+      toast.success('Password changed. Sign in again with the new one.');
+      setTimeout(() => { location.href = '/login'; }, 1500);
     } catch (err) {
-      toast.error('Failed to update secrets: ' + (err?.response?.data?.detail || err.message));
-    } finally {
+      toast.error(err?.response?.data?.detail || 'Failed to change the password');
       setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-4">
+    <form onSubmit={save} className="space-y-4">
       <div>
-        <label className="block text-xs font-medium text-ink-muted mb-1">New Admin Password</label>
+        <label htmlFor="wizard-password" className="block text-xs font-medium text-ink-muted mb-1">New admin password</label>
         <input
+          id="wizard-password"
           className="input w-full text-sm"
           type="password"
-          placeholder="Leave blank to keep current"
-          value={adminPassword}
-          onChange={e => setAdminPassword(e.target.value)}
+          autoComplete="new-password"
+          value={password}
+          onChange={e => setPassword(e.target.value)}
         />
       </div>
-      {adminPassword && (
-        <div>
-          <label className="block text-xs font-medium text-ink-muted mb-1">Confirm Password</label>
-          <input
-            className="input w-full text-sm"
-            type="password"
-            placeholder="Repeat new password"
-            value={confirmPassword}
-            onChange={e => setConfirmPassword(e.target.value)}
-          />
-        </div>
-      )}
       <div>
-        <div className="flex items-center justify-between mb-1">
-          <label className="block text-xs font-medium text-ink-muted">JWT Secret Key</label>
-          <div className="flex items-center gap-2">
-            {animating && (
-              <span className="text-xs text-brand-light font-mono tabular-nums">
-                {Math.floor(countdown / 60)}:{(Math.ceil(countdown) % 60).toString().padStart(2, '0')}
-              </span>
-            )}
-            <button
-              onClick={() => { if (animating) { setAnimating(false); generateKey(); } else { startAnimation(); } }}
-              className="text-xs text-brand-light hover:text-brand transition-colors"
-            >
-              {animating ? 'Stop' : 'Re-seed'}
-            </button>
-            <button
-              onClick={() => setManualMode(m => !m)}
-              className="text-xs text-ink-muted hover:text-ink-secondary transition-colors"
-            >
-              {manualMode ? 'Auto' : 'Manual'}
-            </button>
-          </div>
-        </div>
-        <div className="relative">
-          <input
-            className="input w-full text-sm font-mono"
-            type="text"
-            value={jwtSecret}
-            onChange={e => { setManualMode(true); setAnimating(false); setJwtSecret(e.target.value); }}
-            readOnly={animating}
-          />
-          {animating && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="flex items-center gap-1.5">
-                <RefreshCw size={12} className="animate-spin text-brand-light" />
-                <span className="text-xs text-brand-light font-mono">seeding entropy pool…</span>
-              </div>
-            </div>
-          )}
-        </div>
-        <p className="text-[11px] text-ink-faint mt-1">
-          A restart is required after changing. Existing sessions will be invalidated.
-        </p>
+        <label htmlFor="wizard-password-repeat" className="block text-xs font-medium text-ink-muted mb-1">Repeat password</label>
+        <input
+          id="wizard-password-repeat"
+          className="input w-full text-sm"
+          type="password"
+          autoComplete="new-password"
+          value={repeat}
+          onChange={e => setRepeat(e.target.value)}
+        />
       </div>
-      <button
-        onClick={save}
-        disabled={saving || (!!adminPassword && adminPassword !== confirmPassword)}
-        className="btn-primary text-sm disabled:opacity-50"
-      >
-        {saving ? 'Saving…' : 'Apply Secrets'}
+      <p className="text-xs text-ink-muted">
+        You will be signed out and can carry on with this setup after signing in again. The installer
+        created the other secrets at random. To replace them, run <code>setup.sh rotate-secrets</code> on the server.
+      </p>
+      <button type="submit" disabled={saving || !password || !repeat} className="btn-primary text-sm disabled:opacity-50">
+        {saving ? 'Saving…' : 'Change password'}
       </button>
       {stepState?.secrets_changed && (
         <div className="flex items-center gap-2 text-ok text-sm">
-          <Check size={14} /> Secrets updated
+          <Check size={14} /> Password changed
         </div>
       )}
-    </div>
+    </form>
   );
 }
 
@@ -308,6 +206,7 @@ function Fail2banStep({ onDone, markStep }) {
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- load once, when the step opens
   useEffect(() => { load(); }, []);
 
   const install = async () => {
@@ -389,7 +288,7 @@ function Fail2banStep({ onDone, markStep }) {
             <span className="text-sm font-medium text-ink-primary">{jail.name}</span>
             <span className="text-xs text-ink-faint ml-2">{jail.port ? `port ${jail.port}` : ''}</span>
           </div>
-          <button
+          <button aria-label={`Jail ${jail.name}`} role="switch" aria-checked={!!jail.enabled}
             onClick={() => toggle(jail, !jail.enabled)}
             disabled={toggling === jail.id}
             className={`relative w-10 h-5 rounded-full transition-colors ${
@@ -429,24 +328,6 @@ function Fail2banStep({ onDone, markStep }) {
   );
 }
 
-const COUNTRY_REGIONS = {
-  'Eastern Europe': ['AL','BA','BG','BY','CZ','EE','HR','HU','LT','LV','MD','ME','MK','PL','RO','RS','SK','SI','UA'],
-  'Western Europe': ['AT','BE','CH','DE','DK','ES','FI','FR','GB','GR','IE','IS','IT','LU','NL','NO','PT','SE'],
-  'Middle East & North Africa': ['AE','BH','DZ','EG','IL','IQ','IR','JO','KW','LB','LY','MA','OM','PS','QA','SA','SY','TN','YE'],
-  'Sub-Saharan Africa': ['AO','BF','BI','BJ','BW','CD','CF','CG','CI','CM','CV','DJ','ER','ET','GA','GH','GM','GN','GQ','KE','KM','LR','LS','MG','ML','MR','MU','MW','MZ','NA','NE','NG','RW','SC','SD','SL','SN','SO','SS','ST','SZ','TD','TG','TZ','UG','ZA','ZM','ZW'],
-  'Asia-Pacific': ['AF','AM','AU','AZ','BD','BN','BT','CN','FJ','GE','ID','IN','JP','KG','KH','KP','KR','KZ','LA','LK','MM','MN','MV','MY','NP','NZ','PG','PH','PK','SB','SG','TH','TJ','TL','TM','TV','UZ','VN','VU','WS'],
-  'Americas': ['AG','AR','BB','BO','BR','BS','BZ','CA','CL','CO','CR','CU','DM','DO','EC','GD','GT','GY','HN','HT','JM','MX','NI','PA','PE','PY','SR','SV','TT','US','UY','VC','VE'],
-};
-
-const REGION_DISPLAY = {
-  'Eastern Europe': { desc: 'Eastern & Central Europe', icon: '🏰' },
-  'Western Europe': { desc: 'Western & Southern Europe', icon: '🏛️' },
-  'Middle East & North Africa': { desc: 'MENA region', icon: '🏜️' },
-  'Sub-Saharan Africa': { desc: 'Central & Southern Africa', icon: '🌍' },
-  'Asia-Pacific': { desc: 'Asia, Oceania & Pacific', icon: '🌏' },
-  'Americas': { desc: 'North, Central & South America', icon: '🌎' },
-};
-
 const QUICK_BLOCK = [
   { label: 'China', code: 'CN' },
   { label: 'Russia', code: 'RU' },
@@ -460,7 +341,7 @@ const QUICK_BLOCK = [
   { label: 'Sudan', code: 'SD' },
 ];
 
-function GeoStep({ onDone, markStep }) {
+function GeoStep({ markStep }) {
   const [countries, setCountries] = useState([]);
   const [blocked, setBlocked] = useState({});
   const [loading, setLoading] = useState(true);
@@ -562,7 +443,7 @@ function GeoStep({ onDone, markStep }) {
 
       {/* Autocomplete input */}
       <div className="relative">
-        <input
+        <input aria-label="Type country name… e.g. China, Russia"
           ref={inputRef}
           className="input w-full text-sm"
           type="text"
@@ -645,7 +526,7 @@ function GeoStep({ onDone, markStep }) {
   );
 }
 
-function ServicesStep({ onDone, markStep }) {
+function ServicesStep({ markStep }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(null);
@@ -693,7 +574,7 @@ function ServicesStep({ onDone, markStep }) {
             <span className="text-sm font-medium text-ink-primary capitalize">{svc.name}</span>
             <span className="text-xs text-ink-faint">{svc.status}</span>
           </div>
-          <button
+          <button aria-label={`Service ${svc.name}`} role="switch" aria-checked={!!svc.running}
             onClick={() => toggle(svc.name, !svc.running)}
             disabled={toggling === svc.name}
             className={`relative w-10 h-5 rounded-full transition-colors ${
@@ -725,38 +606,12 @@ function GrafanaTest() {
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => {
-      if (!cancelled) {
-        setStatus('fail');
-        setMsg('Connection timed out');
-      }
-      controller.abort();
-    }, 5000);
-
-    fetch('http://localhost:3001/api/health', {
-      signal: controller.signal,
-      mode: 'no-cors',
-    })
-      .then(() => {
-        if (!cancelled) {
-          clearTimeout(timeout);
-          setStatus('ok');
-          setMsg('Grafana is responding');
-        }
+    fetch('/grafana/api/health', { signal: AbortSignal.timeout(5000) })
+      .then(r => {
+        setStatus(r.ok ? 'ok' : 'fail');
+        setMsg(r.ok ? 'Grafana is responding' : 'Grafana is not ready');
       })
-      .catch(() => {
-        if (!cancelled) {
-          clearTimeout(timeout);
-          // Fallback: try the Grafana login page
-          fetch('http://localhost:3001/login', { signal: controller.signal })
-            .then(() => { setStatus('ok'); setMsg('Grafana is reachable'); })
-            .catch(() => { setStatus('fail'); setMsg('Cannot reach Grafana'); });
-        }
-      });
-
-    return () => { cancelled = true; clearTimeout(timeout); controller.abort(); };
+      .catch(() => { setStatus('fail'); setMsg('Cannot reach Grafana'); });
   }, []);
 
   if (status === 'checking') {
@@ -799,22 +654,6 @@ function MfaWizardStep({ onDone }) {
   const [verifying, setVerifying] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState(null);
   const [error, setError] = useState(null);
-  const [expectedCode, setExpectedCode] = useState('');
-
-  useEffect(() => {
-    if (step !== 'qr' || !enrollData) return;
-    setExpectedCode(enrollData.expected_code || '');
-
-    const interval = setInterval(async () => {
-      try {
-        const res = await api.get(`/api/mfa/expected-code/${enrollData.device_id}`);
-        setExpectedCode(res.data.expected_code || '');
-      } catch { /* ignore */ }
-    }, 5000);
-
-    return () => clearInterval(interval);
-  }, [step, enrollData]);
-
   const startEnroll = async () => {
     setError(null);
     try {
@@ -837,6 +676,7 @@ function MfaWizardStep({ onDone }) {
         device_id: enrollData.device_id,
         code: verifyCode.trim(),
       });
+      setAccessToken(res.data.access_token);
       if (res.data?.recovery_codes?.length) {
         setRecoveryCodes(res.data.recovery_codes);
         setStep('recovery');
@@ -995,7 +835,7 @@ function MfaWizardStep({ onDone }) {
             <span className="text-xs text-ink-muted">Secret key (manual entry):</span>
             <code className="ml-2 text-sm font-mono text-ink-primary">{enrollData.secret}</code>
           </div>
-          <button
+          <button aria-label="Copy secret key"
             onClick={() => {
               navigator.clipboard.writeText(enrollData.secret);
               toast.success('Secret key copied');
@@ -1018,15 +858,11 @@ function MfaWizardStep({ onDone }) {
       {/* Verify code */}
       <div className="flex items-end gap-3">
         <div className="space-y-1">
-          <label className="text-xs text-ink-muted flex items-center gap-1.5">
-            <span>Verification Code</span>
-            {expectedCode && (
-              <span className="text-[10px] text-brand-light font-mono select-all">
-                (expected code {expectedCode})
-              </span>
-            )}
-          </label>
+          <label htmlFor="wizard-code" className="block text-xs text-ink-muted">Verification Code</label>
           <input
+            id="wizard-code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
             type="text"
             value={verifyCode}
             onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -1057,7 +893,6 @@ function MfaWizardStep({ onDone }) {
 
 export default function SetupWizard() {
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
   const [visible, setVisible] = useState(false);
   const [step, setStep] = useState(0);
   const [completed, setCompleted] = useState(false);
@@ -1095,8 +930,6 @@ export default function SetupWizard() {
         }
       } catch {
         // non-fatal
-      } finally {
-        setLoading(false);
       }
     })();
   }, []);
@@ -1180,11 +1013,15 @@ export default function SetupWizard() {
     }
     setCreatingCrons(true);
     try {
-      await api.post('/api/setup/crons', {
-        backup: stepState.backup_cron_set || false,
-        cve: stepState.cve_cron_set || false,
-        update: stepState.cve_cron_set || false,
-      });
+      const { backup_cron_set: backup = false, cve_cron_set: cve = false } = stepState;
+      if (backup || cve) {
+        try {
+          await api.post('/api/setup/crons', { backup, cve, update: cve });
+        } catch (err) {
+          // The rest of the setup is still fine, so don't hold the wizard open for this
+          toast.error('The scheduled jobs could not be added to the server: ' + (err?.response?.data?.detail || err.message));
+        }
+      }
       await api.post('/api/setup/complete');
       toast.success('Setup complete!');
       setCompleted(true);
@@ -1404,7 +1241,7 @@ export default function SetupWizard() {
                     and breach notifications.
                   </p>
                   <div className="flex items-center gap-2">
-                    <input
+                    <input aria-label="dpo@example.com"
                       type="email"
                       value={dpoEmail}
                       onChange={(e) => setDpoEmail(e.target.value)}
