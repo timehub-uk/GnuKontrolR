@@ -227,12 +227,12 @@ async def security_check(row: Domain = Depends(require_domain_access)):
 # ── WebSocket duplex ──────────────────────────────────────────────────────────
 
 @router.websocket("/ws/{domain}")
-async def security_ws(websocket: WebSocket, domain: str, token: str = ""):
+async def security_ws(websocket: WebSocket, domain: str):
     """
     Duplex WS: sends full check results on connect, then re-runs every 30s.
     Client can send {"action": "rescan"} to trigger immediate re-scan.
     """
-    user = await authenticate_websocket(token, websocket.url.path)
+    user = await authenticate_websocket(websocket)
     if user is None:
         await websocket.close(code=4001, reason="Unauthorized")
         return

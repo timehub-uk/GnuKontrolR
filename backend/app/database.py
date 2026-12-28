@@ -1,9 +1,11 @@
 """SQLite database setup with SQLAlchemy async."""
 
+import fcntl
 import logging
 import os
 import re
 import sys
+from contextlib import contextmanager
 
 # Optional at-rest encryption via SQLCipher.
 # Set DB_ENCRYPTION_KEY in .env to enable. Requires sqlcipher3 (pip install sqlcipher3).
@@ -146,6 +148,14 @@ async def _run_column_migrations(conn) -> None:
                 await conn.execute(text(ddl))
 
 
+@contextmanager
+def startup_lock():
+    """Let one process at a time prepare the database. Both API workers start together."""
+    with open(f"{DB_PATH}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 async def init_db():
     from app.models import (
         user,
@@ -174,6 +184,11 @@ async def init_db():
         secondary_service_blob,
     )  # noqa
 
+    with startup_lock():
+        await _create_schema()
+
+
+async def _create_schema():
     async with engine.begin() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
         await conn.execute(text("PRAGMA busy_timeout=5000"))

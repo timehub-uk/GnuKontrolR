@@ -1,5 +1,6 @@
 """Docker container management — one isolated container per domain."""
 import asyncio
+import errno
 import logging
 import os
 import random
@@ -128,11 +129,10 @@ PORT_RANGES = {
 
 
 def _port_is_free(port: int) -> bool:
-    """
-    Return True only if the port is not bound by ANY process on the host —
-    not just by our own containers.  Checks both IPv4 and IPv6 to catch
-    dual-stack listeners.  SO_REUSEADDR is intentionally NOT set so we get a
-    real conflict signal even against sockets that are in TIME_WAIT.
+    """Say whether nothing listens on the port, on IPv4 or IPv6.
+
+    The panel runs in a container of its own, so this cannot see programs on the
+    server itself. Docker reports those when it starts the site.
     """
     for family, addr in (
         (socket.AF_INET,  "127.0.0.1"),
@@ -141,8 +141,10 @@ def _port_is_free(port: int) -> bool:
         try:
             with socket.socket(family, socket.SOCK_STREAM) as s:
                 s.bind((addr, port))
-        except OSError:
-            return False   # port already bound
+        except OSError as exc:
+            # Any other error means that this address family is switched off here
+            if exc.errno == errno.EADDRINUSE:
+                return False
     return True
 
 
@@ -155,8 +157,8 @@ def resolve_container(name_or_domain: str) -> str:
     If the value already looks like a container name (contains no dots and
     starts with a known prefix, or was passed as a raw container name from
     the list endpoint) return it as-is.  Otherwise treat it as a domain."""
-    if not re.match(r"^[a-zA-Z0-9_.-]+$", name_or_domain):
-        raise ValueError("Invalid container name")
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name_or_domain):
+        raise HTTPException(400, "Invalid container name")
     # Raw container names passed from the list page have no dots and are not
     # domain-like (e.g. "webpanel_api", "site_example_com").
     if "." not in name_or_domain:
@@ -334,11 +336,16 @@ async def build_php_version(version: str, _=Depends(require_admin)):
 
 
 @router.get("/containers")
-async def list_containers(_=Depends(require_admin)):
+async def list_containers(db=Depends(get_db), _=Depends(require_admin)):
+    """Containers of the panel, with the site that each one belongs to."""
+    sites = {container_name(name): (id_, name) for id_, name in await db.execute(select(Domain.id, Domain.name))}
     try:
         containers = await dc_list_containers(all=True, filters={"network": [NETWORK_NAME]})
     except Exception as e:
         raise HTTPException(500, f"Docker error: {e}")
+    for c in containers:
+        c["name"] = c["Names"][0].lstrip("/")
+        c["domain_id"], c["domain"] = sites.get(c["name"], (None, None))
     return containers
 
 
@@ -408,12 +415,16 @@ async def launch_site_container(
         image=f"{PHP_IMAGE_PREFIX}:{php_ver}",
         network=NETWORK_NAME,
         env=site_env(domain, db_name, db_user, db_pass, token, web_server),
-        volumes=site_volumes(f"{name}_{row.id}", doc_root, APP_CACHE_HOST_DIR, keep_volumes),
+        # The database name has a random part. Row numbers can be used again after a site is
+        # deleted, and a new owner of the name would then get the old volumes.
+        volumes=site_volumes(f"site_{db_name}", doc_root, APP_CACHE_HOST_DIR, keep_volumes),
         labels={
             "traefik.enable": "true",
             f"traefik.http.routers.{name}.rule": f"Host(`{domain}`) || Host(`www.{domain}`)",
             f"traefik.http.routers.{name}.tls": "true",
             f"traefik.http.routers.{name}.tls.certresolver": "le",
+            # Without this Traefik sends visitors to the lowest port, which is SSH
+            f"traefik.http.services.{name}.loadbalancer.server.port": "80",
             "gnukontrolr.acme_email": owner_email or "unset",
         },
         port_bindings=port_bindings,
@@ -636,8 +647,6 @@ class ContainerAction(BaseModel):
 
 @router.post("/containers/{domain}/action")
 async def container_action(domain: str, body: ContainerAction, _=Depends(require_admin)):
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        raise HTTPException(400, "Invalid domain name")
     name = resolve_container(domain)
     action_map = {
         "start": start_container,
@@ -687,8 +696,6 @@ async def delete_domain_container(domain: str, db=Depends(get_db), _=Depends(req
 
 @router.get("/containers/{domain}/logs")
 async def container_logs(domain: str, tail: int = 100, _=Depends(require_admin)):
-    if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
-        raise HTTPException(400, "Invalid domain name")
     tail = min(max(tail, 1), 1000)
     name = resolve_container(domain)
     try:

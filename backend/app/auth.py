@@ -7,11 +7,12 @@ import secrets
 import time
 from datetime import timedelta
 from typing import Optional
+from urllib.parse import urlparse
 
 import jwt
 from jwt.exceptions import PyJWTError as JWTError
 from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, Request, Response, status
+from fastapi import Depends, HTTPException, Request, Response, WebSocket, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
@@ -39,7 +40,6 @@ if SECRET_KEY == _DEFAULT_KEY:
 ALGORITHM       = "HS256"
 ACCESS_EXPIRE   = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
 REFRESH_EXPIRE  = int(os.environ.get("REFRESH_TOKEN_EXPIRE_DAYS", 7))
-COOKIE_DOMAIN   = os.environ.get("PANEL_DOMAIN", None)
 COOKIE_SECURE   = _IS_PRODUCTION
 ACCESS_COOKIE   = "access_token"
 REFRESH_COOKIE  = "refresh_token"
@@ -254,24 +254,20 @@ require_admin      = require_role(Role.superadmin, Role.admin)
 require_reseller   = require_role(Role.superadmin, Role.admin, Role.reseller)
 
 
-async def get_current_user_query(
-    request: Request,
-    token: str = "",
-    db: AsyncSession = Depends(get_db),
-) -> User:
-    """Like get_current_user but reads token from the ?token= query param.
-    Used for SSE endpoints where headers cannot be set."""
-    user, claims = await validate_token(token, db)
-    enforce_mfa(user, claims, request.url.path)
-    return user
+async def authenticate_websocket(websocket: WebSocket) -> Optional[User]:
+    """Return the user behind a WebSocket's session cookie, or None when it must be refused.
 
-
-async def authenticate_websocket(token: str, path: str = "/ws") -> Optional[User]:
-    """Return the user for a WebSocket ?token=, or None when it must be refused."""
+    Browsers send cookies with a WebSocket from any page and do not apply CORS to it, so
+    the page must come from the panel itself. The token stays out of the address, where
+    proxies would log it.
+    """
+    origin = urlparse(websocket.headers.get("origin", "")).netloc
+    if not origin or origin != websocket.headers.get("host", ""):
+        return None
     async with AsyncSessionLocal() as db:
         try:
-            user, claims = await validate_token(token, db)
-            enforce_mfa(user, claims, path)
+            user, claims = await validate_token(websocket.cookies.get(ACCESS_COOKIE, ""), db)
+            enforce_mfa(user, claims, websocket.url.path)
             return user
         except HTTPException:
             return None
@@ -315,11 +311,18 @@ def set_tokens_in_cookies(response: Response, access_token: str, refresh_token: 
             max_age=max_age,
             expires=max_age,
             path="/",
-            domain=COOKIE_DOMAIN,
             secure=COOKIE_SECURE,
             httponly=True,
             samesite="strict",
         )
+    _drop_domain_cookies(response)
+
+
+def _drop_domain_cookies(response: Response) -> None:
+    """Older releases set the cookies for PANEL_DOMAIN and all its subdomains."""
+    if domain := os.environ.get("PANEL_DOMAIN"):
+        for name in (ACCESS_COOKIE, REFRESH_COOKIE):
+            response.delete_cookie(key=name, path="/", domain=domain)
 
 
 def clear_auth_cookies(response: Response) -> None:
@@ -328,11 +331,11 @@ def clear_auth_cookies(response: Response) -> None:
         response.delete_cookie(
             key=name,
             path="/",
-            domain=COOKIE_DOMAIN,
             secure=COOKIE_SECURE,
             httponly=True,
             samesite="strict",
         )
+    _drop_domain_cookies(response)
 
 
 def get_token_from_cookie(request: Request, cookie_name: str = ACCESS_COOKIE) -> Optional[str]:
@@ -340,25 +343,11 @@ def get_token_from_cookie(request: Request, cookie_name: str = ACCESS_COOKIE) ->
     return request.cookies.get(cookie_name)
 
 
-async def get_current_user_from_cookie_or_header(
+async def get_current_user_from_cookie(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Like get_current_user but also checks the httpOnly cookie for the token.
-
-    Priority: Authorization header > access_token cookie.
-    This dual-source approach supports:
-    - SPA: Bearer token in memory (from login response body), sent via Authorization header
-    - Page reload: httpOnly access_token cookie set by login endpoint
-    - SSE/WebSocket: token in query param
-    """
-    token = request.headers.get("Authorization", "")
-    if token.startswith("Bearer "):
-        token = token[7:]
-    elif "token" in request.query_params:
-        token = request.query_params["token"]
-    else:
-        token = get_token_from_cookie(request, ACCESS_COOKIE) or ""
-
-    user, _claims = await validate_token(token, db)
+    """Like get_current_user for event streams, where browsers cannot send a header."""
+    user, claims = await validate_token(get_token_from_cookie(request) or "", db)
+    enforce_mfa(user, claims, request.url.path)
     return user

@@ -71,7 +71,7 @@ else:
 # ─────────────────────────────────────────────────────────────────────────────
 
 from app.auth import _decode_token
-from app.database import DB_PATH, init_db
+from app.database import DB_PATH, init_db, startup_lock
 from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services, internal_tools
 try:
     from app.routers import terminal as _terminal_router
@@ -194,9 +194,10 @@ async def lifespan(app: FastAPI):
     await init_db()
     # Seed default consent templates
     try:
-        await _seed_consent_templates()
-    except Exception:
-        pass
+        with startup_lock():
+            await _seed_consent_templates()
+    except Exception as exc:
+        log.warning("Could not add the default consent templates: %s", exc)
     await _apply_saved_panel_config()
     await _sync_acme_email()
     # Every worker stores its own activity entries and serves its own live feeds
@@ -214,6 +215,8 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(dns_sync.ip_check_loop(interval=60)),
             # Data retention clean-up every 24 hours
             asyncio.create_task(data_retention.scheduled_cleanup()),
+            # Write the local DNS file, which holds the panel's own name even without domains
+            asyncio.create_task(localdns._localdns_sync_bg()),
         ]
     else:
         tasks.append(asyncio.create_task(dns_sync.follow_state_loop()))

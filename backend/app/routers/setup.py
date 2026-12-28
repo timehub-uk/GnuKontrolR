@@ -201,6 +201,7 @@ async def set_admin_password(
         raise HTTPException(400, problem)
     current.hashed_password = await hash_password_async(body.new_password)
     current.password_changed_at = datetime.now(timezone.utc)
+    (await _get_or_create_state(db)).secrets_changed = True
     await db.commit()
     await revoke_user_sessions(current.id)
     return {"ok": True}

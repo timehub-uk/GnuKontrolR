@@ -208,6 +208,10 @@ async def container_file_upload(
     token = await _assert_domain_access(domain, user, db)
     if area not in ("public", "uploads", "private"):
         area = "public"
+    return await _forward_upload(domain, f"/files/{area}/upload", token, request)
+
+
+async def _forward_upload(domain: str, path: str, token: str, request: Request):
     chunks, size = [], 0
     async for chunk in request.stream():
         size += len(chunk)
@@ -215,7 +219,7 @@ async def container_file_upload(
             raise HTTPException(413, "File too large (limit 100 MB). Use SFTP for bigger files.")
         chunks.append(chunk)
     return await call_container(
-        "POST", domain, f"/files/{area}/upload", token,
+        "POST", domain, path, token,
         timeout=180,  # includes the virus scan
         content=b"".join(chunks),
         headers={"Content-Type": request.headers.get("content-type", "multipart/form-data")},
@@ -341,6 +345,25 @@ async def create_site_backup(
         "checksum_sha256": record.checksum_sha256,
         "db_id":      record.id,
     }
+
+
+@router.post("/{domain}/site-backup/upload")
+async def upload_site_backup(
+    domain: str, request: Request, user=Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    """Add a backup file that was downloaded earlier, so that it can be restored."""
+    token = await _assert_domain_access(domain, user, db)
+    return await _forward_upload(domain, "/site-backup/upload", token, request)
+
+
+@router.post("/{domain}/site-backup/restore/{filename}")
+async def restore_site_backup(
+    domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    """Replace the site's files and databases with those in a backup."""
+    token = await _assert_domain_access(domain, user, db)
+    _check_backup_name(filename)
+    return await call_container("POST", domain, f"/site-backup/restore/{filename}", token, timeout=1800)
 
 
 @router.delete("/{domain}/site-backup/{filename}")

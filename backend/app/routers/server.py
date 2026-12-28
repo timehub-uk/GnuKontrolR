@@ -189,6 +189,8 @@ def _collect_stats() -> dict:
     cpu  = psutil.cpu_percent(interval=None)
     mem  = psutil.virtual_memory()
     disk = psutil.disk_usage("/")
+    swap = psutil.swap_memory()
+    load = os.getloadavg()
     net  = psutil.net_io_counters()
 
     # External IP from env (set by dns_helper auto-detection startup or .env)
@@ -224,9 +226,17 @@ def _collect_stats() -> dict:
         "cpu_percent":    cpu,
         "mem_total_mb":   mem.total  // (1024 * 1024),
         "mem_used_mb":    mem.used   // (1024 * 1024),
+        "mem_available_mb": mem.available // (1024 * 1024),
         "mem_percent":    mem.percent,
+        "swap_total_mb":  swap.total // (1024 * 1024),
+        "swap_used_mb":   swap.used  // (1024 * 1024),
+        "swap_percent":   swap.percent,
+        "load_1m":        round(load[0], 2),
+        "load_5m":        round(load[1], 2),
+        "load_15m":       round(load[2], 2),
         "disk_total_gb":  disk.total // (1024 ** 3),
         "disk_used_gb":   disk.used  // (1024 ** 3),
+        "disk_free_gb":   disk.free  // (1024 ** 3),
         "disk_percent":   disk.percent,
         "net_sent_mb":    net.bytes_sent // (1024 * 1024),
         "net_recv_mb":    net.bytes_recv // (1024 * 1024),
@@ -240,18 +250,21 @@ def _collect_stats() -> dict:
 _PUBLIC_STATS = ("cpu_percent", "mem_percent", "disk_percent")
 
 
+def _stats_for(user: User, stats: dict) -> dict:
+    """Network details and addresses are for admins only."""
+    return stats if is_admin(user) else {key: stats[key] for key in _PUBLIC_STATS}
+
+
 @router.get("/stats")
 async def server_stats(user: User = Depends(get_current_user)):
-    """Server load. Network details and addresses are for admins only."""
+    """Server load."""
     # Cache for 3 seconds to absorb rapid dashboard polls
     stats = await cache_get("server:stats")
     if not stats:
         loop = asyncio.get_running_loop()
         stats = await loop.run_in_executor(_pool, _collect_stats)
         await cache_set("server:stats", stats, ttl=3)
-    if is_admin(user):
-        return stats
-    return {key: stats[key] for key in _PUBLIC_STATS}
+    return _stats_for(user, stats)
 
 
 @router.get("/services")
@@ -408,31 +421,18 @@ async def status_json(_=Depends(require_admin)):
 
 
 @router.websocket("/ws/stats")
-async def ws_stats(websocket: WebSocket, token: str = ""):
-    """Live stats stream. Requires an access token as ?token=."""
-    user = await authenticate_websocket(token, websocket.url.path)
+async def ws_stats(websocket: WebSocket):
+    """Live stats stream."""
+    user = await authenticate_websocket(websocket)
     if user is None:
         await websocket.close(code=4001, reason="Unauthorized")
         return
-    full = is_admin(user)
-
     await websocket.accept()
     loop = asyncio.get_running_loop()
     try:
         while True:
             stats = await loop.run_in_executor(_pool, _collect_stats)
-            message = {
-                "cpu":  stats["cpu_percent"],
-                "mem":  stats["mem_percent"],
-                "disk": stats["disk_percent"],
-            }
-            if full:
-                message.update(
-                    mem_used_mb=stats["mem_used_mb"],
-                    net_sent=stats["net_sent_mb"],
-                    net_recv=stats["net_recv_mb"],
-                )
-            await websocket.send_json(message)
+            await websocket.send_json(_stats_for(user, stats))
             await asyncio.sleep(2)
     except WebSocketDisconnect:
         pass

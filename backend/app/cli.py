@@ -501,7 +501,7 @@ def _show_tools_list():
         ("secondary-cache save", "Pull and cache a service image in DB"),
         ("secondary-cache delete", "Delete a cached service image from DB"),
         ("secondary-cache update-all", "Update cache for all secondary services"),
-        ("update",               "Pull latest code, rebuild & restart"),
+        ("update",               "Show how to update the panel"),
         ("log sources",          "List available log sources"),
         ("log view",             "View a log source (--lines N)"),
         ("exit / quit",          "Exit the interactive shell"),
@@ -514,52 +514,9 @@ def _show_tools_list():
     print()
 
 def cmd_update(args):
-    """Pull latest code, rebuild deps, rebuild Docker images, restart services."""
-    from pathlib import Path
-    import subprocess
-    RED = "\033[0;31m"; GREEN = "\033[0;32m"; YELLOW = "\033[1;33m"
-    CYAN = "\033[0;36m"; BOLD = "\033[1m"; NC = "\033[0m"
-    INSTALL_DIR = "/opt/gnukontrolr"
-    if not Path(INSTALL_DIR).exists():
-        print(f"  {RED}Installation not found at {INSTALL_DIR}{NC}")
-        return
-
-    print(f"  {CYAN}{BOLD}Update — pulling latest code{NC}")
-    r = subprocess.run(["git", "pull", "--ff-only"], cwd=INSTALL_DIR, capture_output=True, text=True)
-    if r.returncode == 0:
-        print(f"  {GREEN}✓{NC} Code up to date")
-    else:
-        print(f"  {YELLOW}!{NC} Git pull: {r.stderr.strip()}")
-
-    print(f"\n  {CYAN}{BOLD}Update — npm dependencies{NC}")
-    r = subprocess.run(["npm", "install", "--loglevel=warn"], cwd=f"{INSTALL_DIR}/frontend", capture_output=True, text=True)
-    if r.returncode == 0:
-        print(f"  {GREEN}✓{NC} npm deps updated")
-    else:
-        print(f"  {YELLOW}!{NC} npm: {(r.stderr or '').split(chr(10))[-2] if r.stderr else r.stdout.split(chr(10))[-2]}")
-
-    print(f"\n  {CYAN}{BOLD}Update — rebuilding frontend{NC}")
-    r = subprocess.run(["npm", "run", "build"], cwd=f"{INSTALL_DIR}/frontend", capture_output=True, text=True)
-    if r.returncode == 0:
-        print(f"  {GREEN}✓{NC} Frontend rebuilt")
-    else:
-        print(f"  {RED}✗{NC} Frontend build: {(r.stderr or '').split(chr(10))[-3] if r.stderr else r.stdout.split(chr(10))[-3]}")
-
-    print(f"\n  {CYAN}{BOLD}Update — rebuilding panel image{NC}")
-    r = subprocess.run(["docker", "compose", "build", "webpanel"], cwd=INSTALL_DIR, capture_output=True, text=True)
-    if r.returncode == 0:
-        print(f"  {GREEN}✓{NC} Panel image rebuilt")
-    else:
-        print(f"  {RED}✗{NC} Build: {(r.stderr or '').split(chr(10))[-2] if r.stderr else r.stdout.split(chr(10))[-2]}")
-
-    print(f"\n  {CYAN}{BOLD}Update — restarting containers{NC}")
-    r = subprocess.run(["docker", "compose", "up", "-d", "--remove-orphans"], cwd=INSTALL_DIR, capture_output=True, text=True)
-    if r.returncode == 0:
-        print(f"  {GREEN}✓{NC} All containers running")
-    else:
-        print(f"  {RED}✗{NC} Restart: {r.stderr.strip()}")
-
-    print(f"\n  {GREEN}{BOLD}Update complete.{NC}")
+    """An update replaces this container, so it has to run on the host."""
+    print("Run this on the server itself, not in the panel terminal:")
+    print(f"  cd {os.environ.get('HOST_INSTALL_DIR', '/opt/gnukontrolr')} && sudo bash setup.sh update")
 
 
 def cmd_shell(args):
@@ -966,7 +923,7 @@ def _make_parser():
     p_db_postgres.set_defaults(func=lambda a: cmd_db_postgres(a))
 
     # ── update ──
-    p_update = sub.add_parser("update", help="Pull latest code, rebuild deps & containers, restart")
+    p_update = sub.add_parser("update", help="Show how to update the panel")
     p_update.set_defaults(func=lambda a: cmd_update(a))
 
     # ── secondary-cache ──

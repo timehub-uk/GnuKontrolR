@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, insert, select
 
-from app.auth import get_current_user, get_current_user_query, require_admin
+from app.auth import get_current_user, get_current_user_from_cookie, require_admin
 from app.cache import get_redis
 from app.database import AsyncSessionLocal, get_db
 from app.models.request_log import RequestLog
@@ -210,8 +210,10 @@ async def activity_listener() -> None:
             try:
                 async with redis.pubsub() as pubsub:
                     await pubsub.subscribe(_EVENTS_CHANNEL)
-                    async for message in pubsub.listen():
-                        if message["type"] != "message":
+                    while True:
+                        # listen() would end with a timeout error whenever the feed is quiet
+                        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30)
+                        if message is None:
                             continue
                         data = json.loads(message["data"])
                         if data["from"] != _WORKER:
@@ -243,7 +245,7 @@ async def _sse_generator(user_id: int, queue: asyncio.Queue) -> AsyncGenerator[s
 
 
 @router.get("/stream")
-async def stream_activity(user: User = Depends(get_current_user_query)):
+async def stream_activity(user: User = Depends(get_current_user_from_cookie)):
     """SSE endpoint — streams new activity log events to the browser in real time."""
     queue: asyncio.Queue = asyncio.Queue(maxsize=100)
     _SSE_CLIENTS.setdefault(user.id, []).append(queue)

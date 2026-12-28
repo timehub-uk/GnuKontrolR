@@ -24,7 +24,7 @@ from app.dns_helper import deprovision_domain_dns, provision_domain_dns
 from app.models.domain import Domain, DomainType, DomainStatus
 from app.models.container_port import ContainerPort
 from app.models.user import User, Role
-from app.auth import get_current_user
+from app.auth import get_current_user, require_admin
 from app.routers.localdns import _localdns_sync_bg
 from app.notify import push as notify_push
 from app.site_container import new_db_name, site_container_name
@@ -574,6 +574,18 @@ async def _recreate_container_for_domain(domain_name: str, php_version: str, own
         log.error("Container recreate error for %s: %s", domain_name, exc)
         return
     await _create_container_for_domain(domain_name, php_version, owner_email, keep_volumes=keep)
+
+
+@router.post("/{domain_id}/rebuild", status_code=202)
+async def rebuild_domain_container(
+    domain_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin),
+):
+    """Move a site to the current image, for example after a panel update. Its data is kept."""
+    domain = await db.get(Domain, domain_id)
+    if domain is None:
+        raise HTTPException(404, "Domain not found")
+    spawn(_recreate_container_for_domain(domain.name, domain.php_version, domain.acme_email or ""))
+    return {"ok": True}
 
 
 @router.post("/{domain_id}/reset-dns", status_code=200)

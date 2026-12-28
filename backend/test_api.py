@@ -284,16 +284,17 @@ def test_admin_without_mfa_is_sent_to_enrolment(client, as_user):
     assert (r.status_code, r.headers.get("x-mfa-required")) == (403, "1")
 
 
-def test_mfa_enrolment_sign_in_and_recovery_code(client, ids):
-    new_user(client, ids, "second", role=Role.admin)
-    header = {"Authorization": f"Bearer {_login(client, 'second').json()['access_token']}"}
+@pytest.mark.parametrize("name, app_uses_qr_algorithm", [("second", True), ("third", False)])
+def test_mfa_enrolment_sign_in_and_recovery_code(client, ids, name, app_uses_qr_algorithm):
+    new_user(client, ids, name, role=Role.admin)
+    header = {"Authorization": f"Bearer {_login(client, name).json()['access_token']}"}
     enrolled = client.post("/api/mfa/enroll", headers=header, params={"device_name": "Phone"}).json()
-    totp = pyotp.parse_uri(enrolled["uri"])
+    totp = pyotp.parse_uri(enrolled["uri"]) if app_uses_qr_algorithm else pyotp.TOTP(enrolled["secret"])
     verified = client.post("/api/mfa/verify", headers=header,
                            json={"device_id": enrolled["device_id"], "code": totp.now()}).json()
 
     def challenge(code):
-        first = _login(client, "second").json()
+        first = _login(client, name).json()
         assert first["mfa_required"] and "access_token" not in first
         return client.post("/api/auth/mfa-verify", json={"mfa_token": first["mfa_token"], "code": code})
 
@@ -318,12 +319,23 @@ def test_websocket_refuses_missing_token(client, ids, path):
         pass
 
 
+def _ws(client, headers, path, origin="http://testserver"):
+    client.cookies.set("access_token", headers["Authorization"].split()[1])
+    return client.websocket_connect(path, headers={"Origin": origin})
+
+
 def test_security_websocket_checks_the_owner(client, as_user):
-    token = as_user("other")["Authorization"].split()[1]
-    with pytest.raises(WebSocketDisconnect) as refused:
-        with client.websocket_connect(f"/api/security/ws/{VICTIM_SITE}?token={token}"):
-            pass
+    with pytest.raises(WebSocketDisconnect) as refused, _ws(client, as_user("other"), f"/api/security/ws/{VICTIM_SITE}"):
+        pass
     assert refused.value.code == 4003
+
+
+def test_websocket_uses_the_session_cookie_of_this_panel_only(client, as_user):
+    with _ws(client, as_user("other"), "/api/server/ws/stats") as ws:
+        assert set(ws.receive_json()) == {"cpu_percent", "mem_percent", "disk_percent"}
+    for origin in ("https://evil.example.org", ""):
+        with pytest.raises(WebSocketDisconnect), _ws(client, as_user("other"), "/api/server/ws/stats", origin):
+            pass
 
 
 def test_terminal_does_not_accept_a_session_token(client, as_user):
@@ -446,6 +458,51 @@ def test_upload_is_kept_only_when_scanned_clean(client, as_user, linked, result,
     assert (linked.PUBLIC_ROOT / f"{result}.txt").exists() is saved
 
 
+def test_site_backup_restores_files_and_databases(client, as_user, linked, tmp_path):
+    url = f"/api/container/{VICTIM_SITE}/site-backup"
+    header = as_user("victim")
+    page = linked.PUBLIC_ROOT / "restore me.html"
+    page.write_text("before")
+    commands = []
+    real_run = subprocess.run
+
+    def run(cmd, **kwargs):
+        if cmd[0] in ("runuser", "chown"):
+            commands.append((cmd, kwargs["stdin"].read() if "stdin" in kwargs else None))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        return real_run(cmd, **kwargs)
+
+    def dump(folder):
+        (folder / "database-local.sql").write_text("SELECT 1;")
+        return [folder / "database-local.sql"]
+
+    # In the container the folder is called html, and restore looks for that name
+    html = tmp_path / "html"
+    html.mkdir()
+    (html / "restore me.html").write_text("before")
+    with mock.patch.object(linked, "BACKUPS_DIR", tmp_path / "backups"), \
+            mock.patch.object(linked, "PUBLIC_ROOT", html), \
+            mock.patch.object(linked, "_dump_databases", dump), \
+            mock.patch.object(linked.subprocess, "run", run):
+        created = client.post(f"{url}/create", json={"type": "website"}, headers=header)
+        assert created.status_code == 200, created.text
+        name = created.json()["filename"]
+        archive = (tmp_path / "backups" / name).read_bytes()
+        (html / "restore me.html").write_text("after")
+        (html / "added later.php").write_text("x")
+
+        restored = client.post(f"{url}/restore/{name}", headers=header)
+        assert restored.json() == {"ok": True, "restored": ["database", "files"]}, restored.text
+        assert [f.name for f in html.iterdir()] == ["restore me.html"]
+        assert (html / "restore me.html").read_text() == "before"
+        assert any(cmd[:3] == ["runuser", "-u", "www-data"] and sql == b"SELECT 1;" for cmd, sql in commands)
+
+        for content, status in ((archive, 200), (b"not an archive", 400)):
+            r = client.post(f"{url}/upload", headers=header, files={"file": ("backup.tar.gz", content)})
+            assert r.status_code == status, r.text
+    page.unlink()
+
+
 # ── Docker client ─────────────────────────────────────────────────────────────
 
 def test_docker_output_is_demultiplexed():
@@ -460,3 +517,98 @@ def test_stdin_reaches_the_command_unchanged():
     cmd, env = _with_stdin(["cat"], "it's $HOME\n\"quoted\"\n", None)
     result = subprocess.run(cmd, env={**os.environ, **env}, capture_output=True, text=True, check=True)
     assert result.stdout == "it's $HOME\n\"quoted\"\n"
+
+
+def test_port_check_works_without_ipv6(monkeypatch):
+    """Containers usually have no IPv6. That must not make every port look taken."""
+    import errno
+    import socket
+
+    from app.routers import docker_mgr
+
+    real_bind = socket.socket.bind
+
+    def bind(self, address):
+        if self.family == socket.AF_INET6:
+            raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+        return real_bind(self, address)
+
+    monkeypatch.setattr(socket.socket, "bind", bind)
+    with socket.create_server(("127.0.0.1", 0)) as busy:
+        port = busy.getsockname()[1]
+        assert not docker_mgr._port_is_free(port)
+    assert docker_mgr._port_is_free(port)
+
+
+@pytest.mark.parametrize("kind", ["main", "subdomain", "redirect"])
+def test_dns_record_sets_are_unique(kind, tmp_path, monkeypatch):
+    """PowerDNS refuses a change that names the same record set twice."""
+    from types import SimpleNamespace
+
+    from app import dns_helper
+    from app.models.domain import DomainType
+
+    monkeypatch.setattr(dns_helper, "DKIM_KEYS_DIR", tmp_path)
+    domain = SimpleNamespace(name="records.example.com", domain_type=DomainType(kind))
+    rrsets = dns_helper._build_rrsets(domain, "192.0.2.1", "mail.example.com")
+    names = [(r["name"], r["type"]) for r in rrsets]
+    assert len(names) == len(set(names))
+    if kind == "main":
+        caa = next(r for r in rrsets if r["type"] == "CAA")
+        assert '0 issue "letsencrypt.org"' in [r["content"] for r in caa["records"]]
+
+
+def test_docker_page_lists_sites_and_controls_any_container(client, as_user, monkeypatch):
+    from app.routers import docker_mgr
+
+    stopped = []
+
+    async def containers(**_):
+        return [{"Names": [f"/{docker_mgr.container_name(VICTIM_SITE)}"]}, {"Names": ["/webpanel_mysql"]}]
+
+    async def stop(name):
+        stopped.append(name)
+
+    monkeypatch.setattr(docker_mgr, "dc_list_containers", containers)
+    monkeypatch.setattr(docker_mgr, "stop_container", stop)
+    listed = client.get("/api/docker/containers", headers=as_user("admin")).json()
+    assert [c["domain"] for c in listed] == [VICTIM_SITE, None]
+    for c in listed:
+        r = client.post(f"/api/docker/containers/{c['name']}/action", headers=as_user("admin"), json={"action": "stop"})
+        assert r.status_code == 200
+    assert stopped == [c["name"] for c in listed]
+
+
+def test_new_owner_of_a_deleted_name_gets_new_volumes(client, as_user):
+    from app.routers import docker_mgr
+
+    async def launch() -> list[str]:
+        create = mock.AsyncMock()
+        with mock.patch.multiple(
+            docker_mgr, provision_site_database=mock.AsyncMock(), create_container=create,
+            start_container=mock.AsyncMock(), _allocate_port=mock.AsyncMock(return_value=10222),
+        ), mock.patch("os.makedirs"):
+            async with AsyncSessionLocal() as db:
+                await docker_mgr.launch_site_container(db, "reused.example.org", "8.2")
+        return [bind.split(":")[0] for bind in create.call_args.kwargs["volumes"] if not bind.startswith("/")]
+
+    def register_and_launch(owner: str) -> list[str]:
+        with mock.patch.multiple(
+            "app.routers.domains", provision_domain_dns=mock.AsyncMock(), notify_push=mock.Mock(),
+            _localdns_sync_bg=mock.Mock(), _create_container_for_domain=mock.Mock(), spawn=mock.Mock(),
+        ):
+            created = client.post("/api/domains/", json={"name": "reused.example.org"}, headers=as_user(owner))
+        assert created.status_code == 201, created.text
+        volumes = asyncio.run(launch())
+        assert volumes == asyncio.run(launch()), "a new container for the same site must keep its data"
+
+        async def remove():
+            async with AsyncSessionLocal() as db:
+                await db.delete(await db.get(Domain, created.json()["id"]))
+                await db.commit()
+
+        asyncio.run(remove())
+        return volumes
+
+    first, second = register_and_launch("victim"), register_and_launch("other")
+    assert first and not set(first) & set(second)

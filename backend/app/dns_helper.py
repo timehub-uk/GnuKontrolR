@@ -315,13 +315,14 @@ def _cname(name: str, target: str, ttl: int = 300) -> dict:
     }
 
 
-def _caa(domain: str, tag: str, value: str, flag: int = 0, ttl: int = 3600) -> dict:
+def _caa(domain: str, records: dict[str, str], ttl: int = 3600) -> dict:
+    """Build the one CAA rrset of a zone from {tag: value}. A second would replace the first."""
     return {
         "name": _z(domain),
         "type": "CAA",
         "ttl": ttl,
         "changetype": "REPLACE",
-        "records": [{"content": f'{flag} {tag} "{value}"', "disabled": False}],
+        "records": [{"content": f'0 {tag} "{value}"', "disabled": False} for tag, value in records.items()],
     }
 
 
@@ -404,9 +405,11 @@ def _build_rrsets(domain: "Domain", ip: str, mail_host: str) -> list[dict]:
             ))
 
         # ── CAA — only allow Let's Encrypt to issue certificates ──────────
-        rrsets.append(_caa(name, "issue",     "letsencrypt.org"))
-        rrsets.append(_caa(name, "issuewild", "letsencrypt.org"))
-        rrsets.append(_caa(name, "iodef",     f"mailto:ssl@{name}"))
+        rrsets.append(_caa(name, {
+            "issue": "letsencrypt.org",
+            "issuewild": "letsencrypt.org",
+            "iodef": f"mailto:ssl@{name}",
+        }))
 
     elif domain.domain_type == DomainType.redirect:
         rrsets.append(_a(name, ip))

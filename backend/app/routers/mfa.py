@@ -190,8 +190,14 @@ async def verify_mfa(
     if device.is_active:
         raise HTTPException(400, "Device already activated")
 
-    totp = pyotp.TOTP(device.secret, digest=device.algorithm, digits=device.digits, interval=device.period)
-    if not totp.verify(body.code, valid_window=1):
+    # Some authenticator apps ignore the algorithm in the QR code and always use SHA1,
+    # as most do when the key is typed in. Remember the one this app uses.
+    for algorithm in dict.fromkeys((device.algorithm, "SHA1")):
+        totp = pyotp.TOTP(device.secret, digest=algorithm, digits=device.digits, interval=device.period)
+        if totp.verify(body.code, valid_window=1):
+            device.algorithm = algorithm
+            break
+    else:
         raise HTTPException(400, "Invalid verification code. Try a fresh code from your authenticator app.")
 
     device.is_active = True
