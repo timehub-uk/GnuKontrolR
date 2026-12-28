@@ -1,4 +1,5 @@
 """User management endpoints (admin+)."""
+
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,7 +13,10 @@ from app.database import get_db
 from app.models.user import User, Role
 from app.models.hosting_plan import HostingPlan
 from app.auth import (
-    get_current_user, hash_password_async, require_admin, revoke_user_sessions,
+    get_current_user,
+    hash_password_async,
+    require_admin,
+    revoke_user_sessions,
     validate_password_strength,
 )
 
@@ -54,23 +58,23 @@ class ProfileUpdate(BaseModel):
 async def my_profile(current: User = Depends(get_current_user)):
     """Return the authenticated user's profile."""
     return {
-        "id":             current.id,
-        "username":       current.username,
-        "email":          current.email,
-        "full_name":      current.full_name,
+        "id": current.id,
+        "username": current.username,
+        "email": current.email,
+        "full_name": current.full_name,
         "preferred_name": current.preferred_name or "",
-        "role":           current.role,
-        "is_active":      current.is_active,
-        "is_suspended":   current.is_suspended,
-        "disk_quota_mb":  current.disk_quota_mb,
-        "bw_quota_mb":    current.bw_quota_mb,
-        "max_domains":    current.max_domains,
-        "max_databases":  current.max_databases,
-        "max_emails":     current.max_emails,
-        "company":        current.company,
-        "phone":          current.phone,
-        "country":        current.country,
-        "created_at":     current.created_at.isoformat() if current.created_at else None,
+        "role": current.role,
+        "is_active": current.is_active,
+        "is_suspended": current.is_suspended,
+        "disk_quota_mb": current.disk_quota_mb,
+        "bw_quota_mb": current.bw_quota_mb,
+        "max_domains": current.max_domains,
+        "max_databases": current.max_databases,
+        "max_emails": current.max_emails,
+        "company": current.company,
+        "phone": current.phone,
+        "country": current.country,
+        "created_at": current.created_at.isoformat() if current.created_at else None,
     }
 
 
@@ -93,11 +97,17 @@ async def list_users(
         plans = {p.id: p for p in p_result.scalars().all()}
     return [
         {
-            "id": u.id, "username": u.username, "email": u.email,
-            "full_name": u.full_name, "role": u.role,
-            "is_active": u.is_active, "is_suspended": u.is_suspended,
-            "created_at": u.created_at, "disk_quota_mb": u.disk_quota_mb,
-            "max_domains": u.max_domains, "plan_id": u.plan_id,
+            "id": u.id,
+            "username": u.username,
+            "email": u.email,
+            "full_name": u.full_name,
+            "role": u.role,
+            "is_active": u.is_active,
+            "is_suspended": u.is_suspended,
+            "created_at": u.created_at,
+            "disk_quota_mb": u.disk_quota_mb,
+            "max_domains": u.max_domains,
+            "plan_id": u.plan_id,
             "plan_name": plans[u.plan_id].name if u.plan_id in plans else None,
         }
         for u in users
@@ -158,7 +168,9 @@ async def update_my_profile(
 
 
 @router.patch("/{user_id}")
-async def update_user(user_id: int, body: UserUpdate, db: AsyncSession = Depends(get_db), current=Depends(require_admin)):
+async def update_user(
+    user_id: int, body: UserUpdate, db: AsyncSession = Depends(get_db), current=Depends(require_admin)
+):
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -175,6 +187,7 @@ async def update_user(user_id: int, body: UserUpdate, db: AsyncSession = Depends
         if field == "role":
             # Only superadmin can grant or revoke the superadmin role
             from app.models.user import Role as _Role
+
             if val == _Role.superadmin and current.role != _Role.superadmin:
                 raise HTTPException(403, "Only a superadmin can change the superadmin role")
         if field == "password":
@@ -187,9 +200,11 @@ async def update_user(user_id: int, body: UserUpdate, db: AsyncSession = Depends
         await revoke_user_sessions(user.id)
     # If a superadmin's email was changed, re-sync ACME_EMAIL in .env
     from app.models.user import Role as _Role
+
     if email_changed and user.role == _Role.superadmin:
         try:
             from app.main import _sync_acme_email
+
             spawn(_sync_acme_email())
         except Exception:
             pass

@@ -5,6 +5,7 @@ GET  /api/dns/sync  — superadmin: return last sync result.
 
 The background sync task (every 180 s) is registered in main.py lifespan.
 """
+
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -17,13 +18,18 @@ from app.auth import require_superadmin, get_current_user
 from app.cache import cache_get, cache_set
 from app.database import AsyncSessionLocal, get_db
 from app.dns_helper import (
-    rotate_dkim_key, sync_all_domains, sync_all_ns,
-    get_external_ip, get_external_ipv6, get_internal_ip,
-    update_effective_ip, sync_panel_ns_zone,
+    rotate_dkim_key,
+    sync_all_domains,
+    sync_all_ns,
+    get_external_ip,
+    get_external_ipv6,
+    get_internal_ip,
+    update_effective_ip,
+    sync_panel_ns_zone,
 )
 from app.models.domain import Domain
 
-log    = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dns", tags=["dns-sync"])
 
 # Shared last-result cache (in-process; good enough for a single-instance panel)
@@ -48,7 +54,7 @@ async def run_dns_sync() -> dict:
     return summary
 
 
-DNS_SYNC_INTERVAL_SECONDS: int = 180   # exposed via /api/dns/poll-interval
+DNS_SYNC_INTERVAL_SECONDS: int = 180  # exposed via /api/dns/poll-interval
 
 
 async def dns_sync_loop(interval: int = DNS_SYNC_INTERVAL_SECONDS) -> None:
@@ -95,20 +101,20 @@ _last_known_internal: str = ""
 _seen_ips: set[str] = set()  # IPs we've already notified about
 
 # Keep the old name so main.py still works without changes
-ns_ip_sync_loop = None   # replaced below by ip_check_loop; updated in main.py
+ns_ip_sync_loop = None  # replaced below by ip_check_loop; updated in main.py
 
 
 def _env_path() -> str:
     import os as _os
+
     # .env is two directories above this file: backend/app/routers/ → project root
-    return _os.path.normpath(
-        _os.path.join(_os.path.dirname(__file__), "..", "..", "..", ".env")
-    )
+    return _os.path.normpath(_os.path.join(_os.path.dirname(__file__), "..", "..", "..", ".env"))
 
 
 def _update_env_ip(ipv4: str, ipv6: str = "") -> None:
     """Write SERVER_IP (and optionally SERVER_IPV6) back to .env so restarts keep the right value."""
     import re as _re
+
     path = _env_path()
     try:
         with open(path) as f:
@@ -130,10 +136,10 @@ def _update_env_ip(ipv4: str, ipv6: str = "") -> None:
 
 async def ip_check_loop(interval: int = 60) -> None:
     """Every *interval* seconds (default 60 s):
-      - Detect external IPv4, external IPv6, and internal IP.
-      - On any change: update the effective IP, rewrite .env, run a full DNS sync,
-        and push a notification so admins know the IP has changed.
-      - Runs immediately on first iteration (no initial sleep).
+    - Detect external IPv4, external IPv6, and internal IP.
+    - On any change: update the effective IP, rewrite .env, run a full DNS sync,
+      and push a notification so admins know the IP has changed.
+    - Runs immediately on first iteration (no initial sleep).
     """
     global _last_known_ipv4, _last_known_ipv6, _last_known_internal
     global _ip_change_pending, _ip_change_pending_count
@@ -147,16 +153,16 @@ async def ip_check_loop(interval: int = 60) -> None:
                 get_internal_ip(),
                 return_exceptions=True,
             )
-            ipv4     = ipv4     if isinstance(ipv4, str)     else ""
-            ipv6     = ipv6     if isinstance(ipv6, str)     else ""
+            ipv4 = ipv4 if isinstance(ipv4, str) else ""
+            ipv6 = ipv6 if isinstance(ipv6, str) else ""
             internal = internal if isinstance(internal, str) else ""
 
             # Debounce external IPv4: only act after N consecutive identical readings.
             # Detect any IP change
             changed = (
-                (ipv4     and ipv4     != _last_known_ipv4)     or
-                (ipv6     and ipv6     != _last_known_ipv6)     or
-                (internal and internal != _last_known_internal)
+                (ipv4 and ipv4 != _last_known_ipv4)
+                or (ipv6 and ipv6 != _last_known_ipv6)
+                or (internal and internal != _last_known_internal)
             )
 
             # Only notify/sync for genuinely new IPs, not repeats
@@ -168,9 +174,12 @@ async def ip_check_loop(interval: int = 60) -> None:
                 prev_ipv4 = _last_known_ipv4
                 log.info(
                     "IP change detected — ext4: %s→%s  ext6: %s→%s  internal: %s→%s",
-                    _last_known_ipv4, ipv4,
-                    _last_known_ipv6, ipv6,
-                    _last_known_internal, internal,
+                    _last_known_ipv4,
+                    ipv4,
+                    _last_known_ipv6,
+                    ipv6,
+                    _last_known_internal,
+                    internal,
                 )
                 update_effective_ip(ipv4, internal)
                 _update_env_ip(ipv4, ipv6)
@@ -181,31 +190,34 @@ async def ip_check_loop(interval: int = 60) -> None:
 
                 # Full DNS sync: all A records + NS glue (with AAAA if IPv6 available)
                 await sync_panel_ns_zone(ipv4, ipv6=ipv6)
-                ns_summary  = await sync_all_ns(domains, ipv4, ipv6=ipv6)
+                ns_summary = await sync_all_ns(domains, ipv4, ipv6=ipv6)
                 dns_summary = await sync_all_domains(domains, server_ip=ipv4)
 
                 errors = ns_summary.get("errors", []) + dns_summary.get("errors", [])
 
                 _seen_ips.add(prev_ipv4) if prev_ipv4 else None
 
-
-                _last_known_ipv4     = ipv4
-                _last_known_ipv6     = ipv6
+                _last_known_ipv4 = ipv4
+                _last_known_ipv6 = ipv6
                 _last_known_internal = internal
                 _last_ip_check.clear()
-                _last_ip_check.update({
-                    "external_ipv4": ipv4,
-                    "external_ipv6": ipv6 or None,
-                    "internal_ip":   internal or None,
-                    "changed": True,
-                    "ns_updated":  len(ns_summary.get("updated", [])),
-                    "dns_provisioned": len(dns_summary.get("provisioned", [])),
-                    "errors": errors,
-                    "checked_at": datetime.now(timezone.utc).isoformat(),
-                })
+                _last_ip_check.update(
+                    {
+                        "external_ipv4": ipv4,
+                        "external_ipv6": ipv6 or None,
+                        "internal_ip": internal or None,
+                        "changed": True,
+                        "ns_updated": len(ns_summary.get("updated", [])),
+                        "dns_provisioned": len(dns_summary.get("provisioned", [])),
+                        "errors": errors,
+                        "checked_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
                 log.info(
                     "IP sync complete — ext4=%s ext6=%s internal=%s ns_updated=%d dns_provisioned=%d",
-                    ipv4, ipv6, internal,
+                    ipv4,
+                    ipv6,
+                    internal,
                     len(ns_summary.get("updated", [])),
                     len(dns_summary.get("provisioned", [])),
                 )
@@ -213,18 +225,19 @@ async def ip_check_loop(interval: int = 60) -> None:
                 # Push a notification so admins see the IP change in the panel
                 try:
                     from app.notify import push as _notify
+
                     change_desc = f"{prev_ipv4} → {ipv4}" if prev_ipv4 else ipv4
                     async with AsyncSessionLocal() as _db:
                         await _notify(
                             _db,
-                            type    = "ip_changed",
-                            title   = f"Server IP changed: {ipv4}",
-                            message = (
+                            type="ip_changed",
+                            title=f"Server IP changed: {ipv4}",
+                            message=(
                                 f"External IP changed ({change_desc}). "
                                 f"All DNS A records updated automatically "
                                 f"({len(dns_summary.get('provisioned', []))} zones re-synced)."
                             ),
-                            details = {
+                            details={
                                 "previous_ip": prev_ipv4 or "unknown",
                                 "new_ip": ipv4,
                                 "ipv6": ipv6 or None,
@@ -236,13 +249,15 @@ async def ip_check_loop(interval: int = 60) -> None:
                 except Exception as _ne:
                     log.warning("Could not push IP-change notification: %s", _ne)
             else:
-                _last_ip_check.update({
-                    "external_ipv4": ipv4,
-                    "external_ipv6": ipv6 or None,
-                    "internal_ip":   internal or None,
-                    "changed": False,
-                    "checked_at": datetime.now(timezone.utc).isoformat(),
-                })
+                _last_ip_check.update(
+                    {
+                        "external_ipv4": ipv4,
+                        "external_ipv6": ipv6 or None,
+                        "internal_ip": internal or None,
+                        "changed": False,
+                        "checked_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
                 log.debug("IP check: all IPs unchanged (ext4=%s ext6=%s internal=%s)", ipv4, ipv6, internal)
 
         except Exception as exc:
@@ -259,13 +274,15 @@ async def get_ip_status():
         return _last_ip_check
     # Nothing cached yet — do a live probe
     ipv4, ipv6, internal = await asyncio.gather(
-        get_external_ip(), get_external_ipv6(), get_internal_ip(),
+        get_external_ip(),
+        get_external_ipv6(),
+        get_internal_ip(),
         return_exceptions=True,
     )
     return {
         "external_ipv4": ipv4 if isinstance(ipv4, str) else None,
         "external_ipv6": ipv6 if isinstance(ipv6, str) and ipv6 else None,
-        "internal_ip":   internal if isinstance(internal, str) else None,
+        "internal_ip": internal if isinstance(internal, str) else None,
         "changed": None,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "note": "live probe — hourly loop has not run yet",
@@ -277,11 +294,13 @@ async def trigger_ip_sync():
     """Manually trigger a full IP detection + DNS sync (superadmin only)."""
     global _last_known_ipv4, _last_known_ipv6, _last_known_internal
     results = await asyncio.gather(
-        get_external_ip(), get_external_ipv6(), get_internal_ip(),
+        get_external_ip(),
+        get_external_ipv6(),
+        get_internal_ip(),
         return_exceptions=True,
     )
-    ipv4     = str(results[0]) if isinstance(results[0], str) else ""
-    ipv6     = str(results[1]) if isinstance(results[1], str) else ""
+    ipv4 = str(results[0]) if isinstance(results[0], str) else ""
+    ipv6 = str(results[1]) if isinstance(results[1], str) else ""
     internal = str(results[2]) if isinstance(results[2], str) else ""
 
     update_effective_ip(ipv4, internal)
@@ -292,18 +311,18 @@ async def trigger_ip_sync():
         domains = result.scalars().all()
 
     await sync_panel_ns_zone(ipv4, ipv6=ipv6)
-    ns_summary  = await sync_all_ns(domains, ipv4, ipv6=ipv6)
+    ns_summary = await sync_all_ns(domains, ipv4, ipv6=ipv6)
     dns_summary = await sync_all_domains(domains, server_ip=ipv4)
 
-    _last_known_ipv4     = ipv4
-    _last_known_ipv6     = ipv6
+    _last_known_ipv4 = ipv4
+    _last_known_ipv6 = ipv6
     _last_known_internal = internal
 
     result_data = {
         "external_ipv4": ipv4,
         "external_ipv6": ipv6 or None,
-        "internal_ip":   internal or None,
-        "ns_updated":    len(ns_summary.get("updated", [])),
+        "internal_ip": internal or None,
+        "ns_updated": len(ns_summary.get("updated", [])),
         "dns_provisioned": len(dns_summary.get("provisioned", [])),
         "errors": ns_summary.get("errors", []) + dns_summary.get("errors", []),
         "synced_at": datetime.now(timezone.utc).isoformat(),
@@ -344,17 +363,19 @@ async def test_dns_connectivity():
 
     # ── IP detection ──────────────────────────────────────────────────────────
     ipv4, ipv6, internal = await asyncio.gather(
-        get_external_ip(), get_external_ipv6(), get_internal_ip(),
+        get_external_ip(),
+        get_external_ipv6(),
+        get_internal_ip(),
         return_exceptions=True,
     )
-    ipv4     = ipv4     if isinstance(ipv4, str)     else "ERROR: IPv4 detection failed"
-    ipv6     = ipv6     if isinstance(ipv6, str)     else None
+    ipv4 = ipv4 if isinstance(ipv4, str) else "ERROR: IPv4 detection failed"
+    ipv6 = ipv6 if isinstance(ipv6, str) else None
     internal = internal if isinstance(internal, str) else "ERROR: Internal IP detection failed"
 
     # ── PowerDNS API ─────────────────────────────────────────────────────────
-    pdns_ok     = False
-    pdns_zones  = []
-    pdns_error  = None
+    pdns_ok = False
+    pdns_zones = []
+    pdns_error = None
     try:
         async with _httpx.AsyncClient(timeout=5) as c:
             r = await c.get(f"{_BASE}/zones", headers=_HDR)
@@ -376,27 +397,27 @@ async def test_dns_connectivity():
         db_domains = ["DB ERROR: Database query failed"]
 
     pdns_set = set(pdns_zones)
-    db_set   = set(db_domains)
-    missing_from_pdns  = sorted(db_set  - pdns_set)
-    orphan_in_pdns     = sorted(pdns_set - db_set)
+    db_set = set(db_domains)
+    missing_from_pdns = sorted(db_set - pdns_set)
+    orphan_in_pdns = sorted(pdns_set - db_set)
 
     return {
         "ips": {
             "external_ipv4": ipv4,
             "external_ipv6": ipv6 or None,
-            "internal":      internal,
+            "internal": internal,
         },
         "powerdns": {
-            "reachable":   pdns_ok,
-            "error":       pdns_error,
-            "zone_count":  len(pdns_zones),
+            "reachable": pdns_ok,
+            "error": pdns_error,
+            "zone_count": len(pdns_zones),
         },
         "database": {
             "domain_count": len(db_domains),
         },
         "mismatches": {
             "missing_from_powerdns": missing_from_pdns,
-            "orphan_in_powerdns":    orphan_in_pdns,
+            "orphan_in_powerdns": orphan_in_pdns,
         },
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }

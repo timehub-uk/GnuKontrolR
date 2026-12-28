@@ -8,6 +8,7 @@ Endpoints:
   DELETE /api/mfa/devices/{id} — remove an MFA device
   POST /api/mfa/challenge   — generate a one-time challenge code for login
 """
+
 import base64
 import io
 import json
@@ -26,7 +27,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
-    create_access_token, create_refresh_token, get_current_user, hash_password_async,
+    create_access_token,
+    create_refresh_token,
+    get_current_user,
+    hash_password_async,
     set_tokens_in_cookies,
 )
 from app.database import get_db
@@ -38,6 +42,7 @@ router = APIRouter(prefix="/api/mfa", tags=["mfa"])
 
 
 # ── QR code generation with embedded logo ────────────────────────────────────
+
 
 def _make_qr_with_logo(data: str):
     """Generate a QR code image with the GnuKontrolR logo centred on it."""
@@ -59,6 +64,7 @@ def _make_qr_with_logo(data: str):
     logo = None
     try:
         import cairosvg
+
         logo_png = cairosvg.svg2png(url=logo_path)
         logo = Image.open(io.BytesIO(logo_png)).convert("RGBA")
     except ImportError:
@@ -75,7 +81,8 @@ def _make_qr_with_logo(data: str):
         r = logo_size * 0.3
         draw.ellipse(
             [cx - r, cy - r, cx + r, cy + r],
-            outline="white", width=max(2, logo_size // 10),
+            outline="white",
+            width=max(2, logo_size // 10),
         )
     except Exception:
         logo = None
@@ -89,6 +96,7 @@ def _make_qr_with_logo(data: str):
         bg_size = int(logo_size * 1.3)
         bg = Image.new("RGBA", (bg_size, bg_size), (255, 255, 255, 0))
         from PIL import ImageDraw as _ID
+
         _draw = _ID.Draw(bg)
         _draw.rounded_rectangle(
             [0, 0, bg_size, bg_size],
@@ -227,9 +235,7 @@ async def list_devices(
     db: AsyncSession = Depends(get_db),
 ):
     """List all MFA devices for the current user."""
-    result = await db.execute(
-        select(MFADevice).where(MFADevice.user_id == current.id)
-    )
+    result = await db.execute(select(MFADevice).where(MFADevice.user_id == current.id))
     devices = result.scalars().all()
     return [
         DeviceResponse(
@@ -285,8 +291,5 @@ async def mfa_challenge(
         raise HTTPException(404, "No active MFA devices found")
     return {
         "challenge": "totp",
-        "devices": [
-            {"id": d.id, "name": d.name, "type": "totp"}
-            for d in devices
-        ],
+        "devices": [{"id": d.id, "name": d.name, "type": "totp"} for d in devices],
     }

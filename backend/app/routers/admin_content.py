@@ -6,6 +6,7 @@ but ONLY after verifying a personal 6-digit support PIN.
 PIN is stored as a bcrypt hash on the superadmin's user record.
 A successful verify returns a short-lived JWT scoped to content-viewing.
 """
+
 import asyncio
 import os
 import secrets
@@ -39,10 +40,34 @@ PIN_TOKEN_EXPIRE_MINUTES = 15
 PIN_TOKEN_SCOPE = "content_viewer"
 
 ALLOWED_TEXT_EXTS = {
-    ".php", ".html", ".htm", ".js", ".jsx", ".ts", ".tsx",
-    ".css", ".scss", ".json", ".xml", ".yaml", ".yml", ".toml",
-    ".env", ".ini", ".conf", ".txt", ".md", ".sh", ".py",
-    ".rb", ".java", ".go", ".rs", ".sql", ".log", ".htaccess",
+    ".php",
+    ".html",
+    ".htm",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".css",
+    ".scss",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".env",
+    ".ini",
+    ".conf",
+    ".txt",
+    ".md",
+    ".sh",
+    ".py",
+    ".rb",
+    ".java",
+    ".go",
+    ".rs",
+    ".sql",
+    ".log",
+    ".htaccess",
 }
 MAX_FILE_READ_BYTES = 512 * 1024  # 512 KB
 
@@ -50,6 +75,7 @@ MAX_FILE_READ_BYTES = 512 * 1024  # 512 KB
 # ────────────────────────────────────────────────────────────────────────────
 # PIN helpers
 # ────────────────────────────────────────────────────────────────────────────
+
 
 def _hash_pin(pin: str) -> str:
     return pwd_ctx.hash(pin)
@@ -83,8 +109,10 @@ def _decode_pin_token(token: str) -> dict:
 # Path guard — never leave SITES_ROOT
 # ────────────────────────────────────────────────────────────────────────────
 
+
 def _safe_path(domain: str, rel: str = "") -> Path:
     import re
+
     if not re.match(r"^[a-zA-Z0-9.-]+$", domain):
         raise HTTPException(400, "Invalid domain name")
     if os.path.isabs(rel) or ".." in rel or rel.startswith("/"):
@@ -99,7 +127,7 @@ def _safe_path(domain: str, rel: str = "") -> Path:
     # L10: Reject symlinks in user-controlled path components
     root_part_count = len(raw_root.parts)
     for i in range(root_part_count, len(candidate.parts)):
-        if Path(*candidate.parts[:i+1]).is_symlink():
+        if Path(*candidate.parts[: i + 1]).is_symlink():
             raise HTTPException(400, "Symlinks are not allowed in site paths")
     target = candidate.resolve()
     try:
@@ -115,6 +143,7 @@ def _safe_path(domain: str, rel: str = "") -> Path:
 # Models
 # ────────────────────────────────────────────────────────────────────────────
 
+
 class SetPinRequest(BaseModel):
     pin: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
     current_pin: str | None = None  # required if PIN already set
@@ -128,6 +157,7 @@ class VerifyPinRequest(BaseModel):
 # Require superadmin
 # ────────────────────────────────────────────────────────────────────────────
 
+
 async def require_superadmin(user: User = Depends(get_current_user)) -> User:
     if user.role != Role.superadmin:
         raise HTTPException(403, "Superadmin only")
@@ -137,6 +167,7 @@ async def require_superadmin(user: User = Depends(get_current_user)) -> User:
 # ────────────────────────────────────────────────────────────────────────────
 # Routes
 # ────────────────────────────────────────────────────────────────────────────
+
 
 @router.post("/pin/set")
 async def set_support_pin(
@@ -153,9 +184,7 @@ async def set_support_pin(
             raise HTTPException(403, "Current PIN incorrect")
 
     new_hash = await asyncio.to_thread(_hash_pin, body.pin)
-    await db.execute(
-        update(User).where(User.id == user.id).values(support_pin_hash=new_hash)
-    )
+    await db.execute(update(User).where(User.id == user.id).values(support_pin_hash=new_hash))
     await db.commit()
     return {"ok": True, "message": "Support PIN updated."}
 
@@ -258,14 +287,16 @@ async def list_files(
     entries = []
     for item in sorted(target.iterdir()):
         stat = item.stat()
-        entries.append({
-            "name": item.name,
-            "type": "dir" if item.is_dir() else "file",
-            "size": stat.st_size,
-            "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-            "ext": item.suffix.lower(),
-            "readable": item.suffix.lower() in ALLOWED_TEXT_EXTS,
-        })
+        entries.append(
+            {
+                "name": item.name,
+                "type": "dir" if item.is_dir() else "file",
+                "size": stat.st_size,
+                "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                "ext": item.suffix.lower(),
+                "readable": item.suffix.lower() in ALLOWED_TEXT_EXTS,
+            }
+        )
     return {
         "domain": domain,
         "path": path or "/",

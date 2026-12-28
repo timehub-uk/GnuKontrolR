@@ -7,6 +7,7 @@ Provides endpoints for:
   - Auto-cleanup of expired sessions, logs, consent records
   - Secure deletion of expired user data
 """
+
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -29,19 +30,19 @@ router = APIRouter(prefix="/api/data-retention", tags=["data-retention"])
 RETENTION_CONFIG = {
     "request_logs": {
         "max_entries_per_user": 1000,
-        "max_age_days": 365,          # 12 months for SOC 2 / ISO 27001 compliance
+        "max_age_days": 365,  # 12 months for SOC 2 / ISO 27001 compliance
         "description": "API request audit logs",
     },
     "consent_records": {
-        "max_age_days": 365 * 3,      # 3 years (GDPR recommendation)
+        "max_age_days": 365 * 3,  # 3 years (GDPR recommendation)
         "description": "User consent records",
     },
     "completed_dsars": {
-        "max_age_days": 365,          # 1 year after completion
+        "max_age_days": 365,  # 1 year after completion
         "description": "Completed data subject access requests",
     },
     "suspended_accounts": {
-        "max_age_days": 90,           # 90 days after suspension
+        "max_age_days": 90,  # 90 days after suspension
         "description": "Suspended/inactive accounts pending deletion",
     },
     "password_history": {
@@ -79,16 +80,12 @@ async def trigger_cleanup(
     # (Already handled per-insert in activity_log.py at 1000 entries)
     # Now also prune by age
     cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_CONFIG["request_logs"]["max_age_days"])
-    result = await db.execute(
-        delete(RequestLog).where(RequestLog.created_at < cutoff)
-    )
+    result = await db.execute(delete(RequestLog).where(RequestLog.created_at < cutoff))
     results["request_logs_pruned"] = result.rowcount
 
     # 2. Consent records older than retention
     cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_CONFIG["consent_records"]["max_age_days"])
-    result = await db.execute(
-        delete(ConsentRecord).where(ConsentRecord.granted_at < cutoff)
-    )
+    result = await db.execute(delete(ConsentRecord).where(ConsentRecord.granted_at < cutoff))
     results["consent_records_pruned"] = result.rowcount
 
     # 3. Completed DSARs older than retention

@@ -1,4 +1,5 @@
 """AI assistant endpoints — provider CRUD, OpenCode lifecycle, WebSocket proxy."""
+
 import asyncio
 import base64
 import hashlib
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 # ── Encryption ────────────────────────────────────────────────────────────────
 
+
 def _build_fernet() -> Fernet:
     # H10: Use ENCRYPTION_KEY (same source as encrypt.py) instead of SECRET_KEY
     # for at-rest encryption of AI provider credentials.
@@ -38,6 +40,7 @@ def _build_fernet() -> Fernet:
         raise RuntimeError("No encryption key set — cannot encrypt AI provider credentials.")
     raw = hashlib.sha256(key.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(raw))
+
 
 _FERNET: Fernet = _build_fernet()
 
@@ -58,11 +61,11 @@ def _decrypt(ciphertext: str) -> str:
 VALID_PROVIDERS = {p.value for p in AiProviderName}
 
 PROVIDER_ENV: dict[str, str] = {
-    "anthropic":        "ANTHROPIC_API_KEY",
-    "openai":           "OPENAI_API_KEY",
-    "zen":              "OPENCODE_ZEN_API_KEY",
-    "ollama":           "OLLAMA_HOST",
-    "opencode_account": "",   # handled via opencode auth, not env var
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "zen": "OPENCODE_ZEN_API_KEY",
+    "ollama": "OLLAMA_HOST",
+    "opencode_account": "",  # handled via opencode auth, not env var
 }
 
 
@@ -83,6 +86,7 @@ async def _resolve_domain(domain_name: str, current: User, db: AsyncSession) -> 
 
 # ── Provider CRUD ─────────────────────────────────────────────────────────────
 
+
 class ProviderCreate(BaseModel):
     provider: str
     api_key: str
@@ -102,16 +106,14 @@ async def list_providers(
     db: AsyncSession = Depends(get_db),
 ):
     """List configured AI providers for the current user (keys never returned)."""
-    result = await db.execute(
-        select(AiProvider).where(AiProvider.user_id == current.id)
-    )
+    result = await db.execute(select(AiProvider).where(AiProvider.user_id == current.id))
     rows = result.scalars().all()
     return [
         {
-            "provider":      r.provider,
+            "provider": r.provider,
             "default_model": r.default_model,
-            "configured":    bool(r.api_key_enc),
-            "created_at":    r.created_at,
+            "configured": bool(r.api_key_enc),
+            "created_at": r.created_at,
         }
         for r in rows
     ]
@@ -177,24 +179,22 @@ async def delete_provider(
 
 # ── OpenCode lifecycle ─────────────────────────────────────────────────────────
 
-_AI_TOKEN_PREFIX     = "ai:token"
-_AI_STARTING_PREFIX  = "ai:starting"
-_AI_CONTAINER_PREFIX = "ai:container"   # stores which container runs opencode for this session
-_AI_TOKEN_TTL        = 3600   # 1 hour; renewed on each WS message
-_AI_START_LOCK_TTL   = 30     # prevent double-start race
+_AI_TOKEN_PREFIX = "ai:token"
+_AI_STARTING_PREFIX = "ai:starting"
+_AI_CONTAINER_PREFIX = "ai:container"  # stores which container runs opencode for this session
+_AI_TOKEN_TTL = 3600  # 1 hour; renewed on each WS message
+_AI_START_LOCK_TTL = 30  # prevent double-start race
 
 
 async def _get_provider_env(owner_id: int, db: AsyncSession) -> dict[str, str]:
     """Build env var dict from all configured providers for this user."""
-    result = await db.execute(
-        select(AiProvider).where(AiProvider.user_id == owner_id)
-    )
+    result = await db.execute(select(AiProvider).where(AiProvider.user_id == owner_id))
     providers = result.scalars().all()
     env = {}
     for p in providers:
         if not p.api_key_enc:
             continue
-        env_var = PROVIDER_ENV.get(p.provider.value if hasattr(p.provider, 'value') else p.provider, "")
+        env_var = PROVIDER_ENV.get(p.provider.value if hasattr(p.provider, "value") else p.provider, "")
         if env_var:
             try:
                 env[env_var] = _decrypt(p.api_key_enc)
@@ -241,8 +241,7 @@ async def _wait_ready(container: str, timeout: int = 20) -> bool:
     def _probe_exec():
         rc, out = exec_run_sync(
             container,
-            ["sh", "-c",
-             "curl -sf http://localhost:7878/health || wget -q -O- http://localhost:7878/health"],
+            ["sh", "-c", "curl -sf http://localhost:7878/health || wget -q -O- http://localhost:7878/health"],
             timeout=3,
         )
         return rc == 0
@@ -361,6 +360,7 @@ async def stop_ai(
 ):
     """Stop an OpenCode session for a domain."""
     from datetime import datetime as _dt
+
     domain, owner_id = await _resolve_domain(domain_name, current, db)
 
     # Remove Redis token and look up which container was used
@@ -379,6 +379,7 @@ async def stop_ai(
             await r.delete(f"ai:session_id:{owner_id}:{domain_name}:{agent}")
             if session_id_raw:
                 from sqlalchemy import select as _sel
+
                 result = await db.execute(_sel(AiSession).where(AiSession.id == int(session_id_raw)))
                 sess = result.scalar_one_or_none()
                 if sess and not sess.ended_at:
@@ -393,8 +394,10 @@ async def stop_ai(
     # Kill opencode process in the AI container (fall back to site container if unknown)
     container = ai_ctr or _container(domain_name)
     loop = asyncio.get_running_loop()
+
     def _kill():
         exec_run_sync(container, ["sh", "-c", "pkill -f 'opencode serve' || true"], timeout=5)
+
     await loop.run_in_executor(None, _kill)
 
 
@@ -409,7 +412,7 @@ _ABUSE_PATTERNS = [
 ]
 
 _ABUSE_MAX_STRIKES = 3
-_ABUSE_TTL = 900   # 15 minutes cooldown
+_ABUSE_TTL = 900  # 15 minutes cooldown
 _ABUSE_KEY_PREFIX = "ai:abuse"
 
 
@@ -421,6 +424,7 @@ def _check_abuse(text: str) -> bool:
 # ── Short-lived WS token ─────────────────────────────────────────
 
 _AI_WS_TOKEN_TTL = 30
+
 
 @router.get("/ws-token")
 async def generate_ai_ws_token(
@@ -434,13 +438,16 @@ async def generate_ai_ws_token(
     r = await get_redis()
     if r is not None:
         try:
-            await r.setex("ai:ws_token:" + ws_token, _AI_WS_TOKEN_TTL, str(owner_id) + ":" + domain_name + ":" + agent_id)
+            await r.setex(
+                "ai:ws_token:" + ws_token, _AI_WS_TOKEN_TTL, str(owner_id) + ":" + domain_name + ":" + agent_id
+            )
         except Exception:
             pass
     return JSONResponse({"ws_token": ws_token, "expires_in": _AI_WS_TOKEN_TTL})
 
 
 # ── WebSocket proxy ────────────────────────────────────────────────────────────
+
 
 @router.websocket("/ws/{domain_name}/{agent_id}")
 async def ai_ws(
@@ -514,10 +521,12 @@ async def ai_ws(
 
     try:
         async with websockets.connect(oc_url, ping_interval=20) as oc_ws:
+
             async def _log_activity(direction: str, message: str) -> None:
                 """Write one AiActivityLog row — best-effort, never raises."""
                 try:
                     from app.database import AsyncSessionLocal
+
                     tokens_est = len(message) // 4
                     entry = AiActivityLog(
                         session_id=session_id,
@@ -550,15 +559,21 @@ async def ai_ws(
                             # Log flagged message
                             try:
                                 from app.database import AsyncSessionLocal
+
                                 entry = AiActivityLog(
                                     session_id=session_id,
                                     user_id=int(owner_id) if str(owner_id).isdigit() else None,
-                                    domain=domain_name, tool="opencode", agent=agent_id,
-                                    direction="in", message=msg[:4096], flagged=True,
+                                    domain=domain_name,
+                                    tool="opencode",
+                                    agent=agent_id,
+                                    direction="in",
+                                    message=msg[:4096],
+                                    flagged=True,
                                     flag_reason="abuse_block",
                                 )
                                 async with AsyncSessionLocal() as _db:
-                                    _db.add(entry); await _db.commit()
+                                    _db.add(entry)
+                                    await _db.commit()
                             except Exception:
                                 pass
                             await websocket.close(4020, "Abuse detected. Session suspended for 15 minutes.")
@@ -578,8 +593,8 @@ async def ai_ws(
                     # Append to conversation history (capped at 50 messages, TTL 24h)
                     history_key = f"ai:history:{owner_id}:{domain_name}:{agent_id}"
                     await r.rpush(history_key, f"user:{msg[:500]}")  # cap per-message at 500 chars
-                    await r.ltrim(history_key, -50, -1)              # keep last 50 messages
-                    await r.expire(history_key, 86400)               # 24h TTL
+                    await r.ltrim(history_key, -50, -1)  # keep last 50 messages
+                    await r.expire(history_key, 86400)  # 24h TTL
 
             async def oc_to_client():
                 """Forward opencode → client."""
@@ -617,7 +632,7 @@ async def ai_ws(
 # ── OpenCode account auth (device-flow) ───────────────────────────────────────
 
 _OC_AUTH_PENDING_PREFIX = "ai:oc_auth_pending"
-_OC_AUTH_PENDING_TTL    = 300  # 5 minutes to complete device flow
+_OC_AUTH_PENDING_TTL = 300  # 5 minutes to complete device flow
 
 
 @router.post("/opencode-auth/login")
@@ -629,6 +644,7 @@ async def opencode_auth_login(
     Runs `opencode auth login` inside the user's dedicated AI container.
     """
     from app.routers.ai_containers import get_or_create_ai_container
+
     loop = asyncio.get_running_loop()
 
     # Ensure AI container exists and has opencode installed
@@ -682,6 +698,7 @@ async def opencode_auth_verify(
     loop = asyncio.get_running_loop()
 
     from app.routers.ai_containers import get_or_create_ai_container
+
     ai_ctr = await get_or_create_ai_container("opencode", current)
 
     def _check_auth():
@@ -734,6 +751,7 @@ async def opencode_auth_logout(
 ):
     """Remove OpenCode account connection."""
     from app.routers.ai_containers import get_or_create_ai_container
+
     loop = asyncio.get_running_loop()
 
     try:

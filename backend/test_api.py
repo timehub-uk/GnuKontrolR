@@ -3,6 +3,7 @@
 Run: python -m pytest test_api.py
 They need no running services. Without Redis the panel falls back to its in-database checks.
 """
+
 import asyncio
 import importlib.util
 import os
@@ -23,7 +24,7 @@ os.environ.update(
     TRAEFIK_DYNAMIC_DIR=_TMP.name,
     SITES_ROOT=f"{_TMP.name}/sites",
     LOCALDNS_HOSTS_FILE=f"{_TMP.name}/localdns/panel.hosts",
-    DOCKER_API_URL="http://127.0.0.1:9",   # nothing listens there: Docker is "down"
+    DOCKER_API_URL="http://127.0.0.1:9",  # nothing listens there: Docker is "down"
     CONTAINER_API_TOKEN="",
     METRICS_TOKEN="",
 )
@@ -64,7 +65,10 @@ def ids(client):
             users = {
                 name: User(username=name, email=f"{name}@example.org", hashed_password=PASSWORD_HASH, role=role)
                 for name, role in [
-                    ("root", Role.superadmin), ("admin", Role.admin), ("victim", Role.user), ("other", Role.user),
+                    ("root", Role.superadmin),
+                    ("admin", Role.admin),
+                    ("victim", Role.user),
+                    ("other", Role.user),
                 ]
             }
             db.add_all(users.values())
@@ -92,8 +96,12 @@ def as_user(client, ids):
 def new_user(client, ids, name: str, **fields) -> int:
     async def add():
         async with AsyncSessionLocal() as db:
-            user = User(username=name, email=f"{name}@example.org", hashed_password=PASSWORD_HASH,
-                        **{"role": Role.user, **fields})
+            user = User(
+                username=name,
+                email=f"{name}@example.org",
+                hashed_password=PASSWORD_HASH,
+                **{"role": Role.user, **fields},
+            )
             db.add(user)
             await db.commit()
             return user.id
@@ -105,22 +113,35 @@ def new_user(client, ids, name: str, **fields) -> int:
 # ── Access ────────────────────────────────────────────────────────────────────
 
 ADMIN_ONLY = [
-    ("GET", "/api/crons/"), ("POST", "/api/crons/"),
+    ("GET", "/api/crons/"),
+    ("POST", "/api/crons/"),
     ("GET", "/api/users/"),
     ("POST", "/api/compliance/erasure/confirm"),
-    ("GET", "/api/localdns/hosts"), ("GET", "/api/localdns/setup"),
-    ("GET", "/api/setup/status"), ("GET", "/api/setup/secrets/vault"), ("GET", "/api/setup/secrets/manifest"),
-    ("POST", "/api/setup/step"), ("POST", "/api/setup/complete"), ("POST", "/api/setup/reset"),
-    ("POST", "/api/setup/crons"), ("GET", "/api/setup/crons/status"), ("POST", "/api/setup/admin-password"),
+    ("GET", "/api/localdns/hosts"),
+    ("GET", "/api/localdns/setup"),
+    ("GET", "/api/setup/status"),
+    ("GET", "/api/setup/secrets/vault"),
+    ("GET", "/api/setup/secrets/manifest"),
+    ("POST", "/api/setup/step"),
+    ("POST", "/api/setup/complete"),
+    ("POST", "/api/setup/reset"),
+    ("POST", "/api/setup/crons"),
+    ("GET", "/api/setup/crons/status"),
+    ("POST", "/api/setup/admin-password"),
     ("POST", "/api/setup/setup-fail2ban"),
     ("GET", "/api/terminal/token"),
-    ("GET", "/api/server/services"), ("POST", "/api/server/services/mysql/stop"),
+    ("GET", "/api/server/services"),
+    ("POST", "/api/server/services/mysql/stop"),
     ("GET", "/api/server/panel-config"),
 ]
 
 SUPERADMIN_ONLY = [
-    ("GET", "/api/crons/"), ("POST", "/api/crons/"), ("GET", "/api/setup/status"),
-    ("POST", "/api/setup/crons"), ("GET", "/api/terminal/token"), ("GET", "/api/server/panel-config"),
+    ("GET", "/api/crons/"),
+    ("POST", "/api/crons/"),
+    ("GET", "/api/setup/status"),
+    ("POST", "/api/setup/crons"),
+    ("GET", "/api/terminal/token"),
+    ("GET", "/api/server/panel-config"),
 ]
 
 OWNER_ONLY = [
@@ -137,8 +158,17 @@ OWNER_ONLY = [
 
 def _call(client, method, path, **kwargs):
     if method != "GET":
-        kwargs.setdefault("json", {"action": "enable", "check_id": "header_csp", "field": "completed",
-                                   "schedule": "* * * * *", "command": "true", "new_password": PASSWORD})
+        kwargs.setdefault(
+            "json",
+            {
+                "action": "enable",
+                "check_id": "header_csp",
+                "field": "completed",
+                "schedule": "* * * * *",
+                "command": "true",
+                "new_password": PASSWORD,
+            },
+        )
     return client.request(method, path, **kwargs)
 
 
@@ -171,12 +201,19 @@ def test_owner_passes_the_access_check(client, as_user, method, path):
 def test_every_api_route_needs_a_sign_in(client, ids):
     """A new endpoint without any access check fails here."""
     public = {
-        "/api/auth/token", "/api/auth/mfa-verify", "/api/auth/register", "/api/auth/refresh", "/api/auth/session",
-        "/api/auth/logout",                      # only ends the caller's own session
-        "/api/plans/", "/api/plans/{plan_id}",   # the public price list
-        "/api/services/catalogue", "/api/marketplace/catalogue", "/api/server/secondary/catalogue",
-        "/api/compliance/consent/templates",     # shown before sign-up
-        "/api/email-security/events",            # needs the container token
+        "/api/auth/token",
+        "/api/auth/mfa-verify",
+        "/api/auth/register",
+        "/api/auth/refresh",
+        "/api/auth/session",
+        "/api/auth/logout",  # only ends the caller's own session
+        "/api/plans/",
+        "/api/plans/{plan_id}",  # the public price list
+        "/api/services/catalogue",
+        "/api/marketplace/catalogue",
+        "/api/server/secondary/catalogue",
+        "/api/compliance/consent/templates",  # shown before sign-up
+        "/api/email-security/events",  # needs the container token
     }
     client.cookies.clear()
     open_routes = []
@@ -239,6 +276,7 @@ def test_cron_command_must_be_one_line(client, as_user):
 
 # ── Sessions ──────────────────────────────────────────────────────────────────
 
+
 def _login(client, name, password=PASSWORD):
     client.cookies.clear()
     return client.post("/api/auth/token", data={"username": name, "password": password})
@@ -269,8 +307,11 @@ def test_password_change_keeps_this_browser_and_ends_other_sessions(client, ids)
     new_user(client, ids, "changer")
     old = _login(client, "changer").json()["access_token"]
     new_password = "Different-Horse-43!"
-    r = client.post("/api/auth/change-password", headers={"Authorization": f"Bearer {old}"},
-                    json={"current_password": PASSWORD, "new_password": new_password})
+    r = client.post(
+        "/api/auth/change-password",
+        headers={"Authorization": f"Bearer {old}"},
+        json={"current_password": PASSWORD, "new_password": new_password},
+    )
     assert r.status_code == 200, r.text
     fresh = {"Authorization": f"Bearer {r.json()['access_token']}"}
     assert client.get("/api/auth/me", headers=fresh).status_code == 200
@@ -290,8 +331,9 @@ def test_mfa_enrolment_sign_in_and_recovery_code(client, ids, name, app_uses_qr_
     header = {"Authorization": f"Bearer {_login(client, name).json()['access_token']}"}
     enrolled = client.post("/api/mfa/enroll", headers=header, params={"device_name": "Phone"}).json()
     totp = pyotp.parse_uri(enrolled["uri"]) if app_uses_qr_algorithm else pyotp.TOTP(enrolled["secret"])
-    verified = client.post("/api/mfa/verify", headers=header,
-                           json={"device_id": enrolled["device_id"], "code": totp.now()}).json()
+    verified = client.post(
+        "/api/mfa/verify", headers=header, json={"device_id": enrolled["device_id"], "code": totp.now()}
+    ).json()
 
     def challenge(code):
         first = _login(client, name).json()
@@ -311,9 +353,15 @@ def test_mfa_enrolment_sign_in_and_recovery_code(client, ids, name, app_uses_qr_
 
 # ── WebSockets ────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("path", [
-    "/api/server/ws/stats", f"/api/security/ws/{VICTIM_SITE}", "/api/terminal/ws",
-])
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/server/ws/stats",
+        f"/api/security/ws/{VICTIM_SITE}",
+        "/api/terminal/ws",
+    ],
+)
 def test_websocket_refuses_missing_token(client, ids, path):
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(path):
         pass
@@ -325,7 +373,10 @@ def _ws(client, headers, path, origin="http://testserver"):
 
 
 def test_security_websocket_checks_the_owner(client, as_user):
-    with pytest.raises(WebSocketDisconnect) as refused, _ws(client, as_user("other"), f"/api/security/ws/{VICTIM_SITE}"):
+    with (
+        pytest.raises(WebSocketDisconnect) as refused,
+        _ws(client, as_user("other"), f"/api/security/ws/{VICTIM_SITE}"),
+    ):
         pass
     assert refused.value.code == 4003
 
@@ -357,6 +408,7 @@ def test_terminal_token_opens_a_shell_without_the_panels_secrets(client, as_user
 
 # ── Account erasure ───────────────────────────────────────────────────────────
 
+
 def test_erasure_waits_for_the_grace_period(client, as_user, ids):
     now = datetime.now(timezone.utc)
     for name, due in (("waiting", now + timedelta(days=3)), ("due", now - timedelta(days=1))):
@@ -377,14 +429,17 @@ def test_erasure_waits_for_the_grace_period(client, as_user, ids):
 
 # ── Panel to site container ───────────────────────────────────────────────────
 
+
 @pytest.fixture(scope="module")
 def site_api():
     """The real site container API, with its folders moved to a temporary one."""
     path = Path(__file__).parent.parent / "docker" / "site-template" / "container_api.py"
     spec = importlib.util.spec_from_file_location("container_api", path)
     module = importlib.util.module_from_spec(spec)
-    with mock.patch.dict(os.environ, CONTAINER_API_TOKEN=SITE_TOKEN, DOMAIN=VICTIM_SITE), \
-            mock.patch.object(Path, "mkdir"):
+    with (
+        mock.patch.dict(os.environ, CONTAINER_API_TOKEN=SITE_TOKEN, DOMAIN=VICTIM_SITE),
+        mock.patch.object(Path, "mkdir"),
+    ):
         spec.loader.exec_module(module)
     web_root = Path(_TMP.name) / "web"
     web_root.mkdir()
@@ -403,8 +458,9 @@ def linked(site_api):
             await request.aread()
 
             def call():
-                answer = wsgi.handle_request(httpx.Request(
-                    request.method, request.url, headers=request.headers, content=request.content))
+                answer = wsgi.handle_request(
+                    httpx.Request(request.method, request.url, headers=request.headers, content=request.content)
+                )
                 return httpx.Response(answer.status_code, headers=answer.headers, content=answer.read())
 
             return await asyncio.to_thread(call)
@@ -434,12 +490,18 @@ def test_panel_and_container_agree_on_signatures(client, as_user, linked):
 
 def test_container_refuses_wrong_token_and_replay(linked):
     from app.http_client import sign_request
+
     http = linked.app.test_client()
 
     def call(token, request_id, signature):
-        return http.get("/info", headers={
-            "Authorization": f"Bearer {token}", "X-Request-Id": request_id, "X-Signature": signature,
-        }).status_code
+        return http.get(
+            "/info",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Request-Id": request_id,
+                "X-Signature": signature,
+            },
+        ).status_code
 
     request_id, signature = sign_request(SITE_TOKEN, "GET", "/info")
     assert call(SITE_TOKEN, request_id, "0" * 64) == 403
@@ -452,8 +514,12 @@ def test_container_refuses_wrong_token_and_replay(linked):
 @pytest.mark.parametrize("result,saved", [("clean", True), ("infected", False), ("scan_timeout", False)])
 def test_upload_is_kept_only_when_scanned_clean(client, as_user, linked, result, saved):
     with mock.patch.object(linked, "_scan_upload", return_value=result):
-        r = client.post(f"/api/container/{VICTIM_SITE}/files/upload", headers=as_user("victim"),
-                        files={"file": (f"{result}.txt", b"data")}, data={"path": ""})
+        r = client.post(
+            f"/api/container/{VICTIM_SITE}/files/upload",
+            headers=as_user("victim"),
+            files={"file": (f"{result}.txt", b"data")},
+            data={"path": ""},
+        )
     assert (r.status_code == 200) is saved
     assert (linked.PUBLIC_ROOT / f"{result}.txt").exists() is saved
 
@@ -480,10 +546,12 @@ def test_site_backup_restores_files_and_databases(client, as_user, linked, tmp_p
     html = tmp_path / "html"
     html.mkdir()
     (html / "restore me.html").write_text("before")
-    with mock.patch.object(linked, "BACKUPS_DIR", tmp_path / "backups"), \
-            mock.patch.object(linked, "PUBLIC_ROOT", html), \
-            mock.patch.object(linked, "_dump_databases", dump), \
-            mock.patch.object(linked.subprocess, "run", run):
+    with (
+        mock.patch.object(linked, "BACKUPS_DIR", tmp_path / "backups"),
+        mock.patch.object(linked, "PUBLIC_ROOT", html),
+        mock.patch.object(linked, "_dump_databases", dump),
+        mock.patch.object(linked.subprocess, "run", run),
+    ):
         created = client.post(f"{url}/create", json={"type": "website"}, headers=header)
         assert created.status_code == 200, created.text
         name = created.json()["filename"]
@@ -505,6 +573,7 @@ def test_site_backup_restores_files_and_databases(client, as_user, linked, tmp_p
 
 # ── Docker client ─────────────────────────────────────────────────────────────
 
+
 def test_docker_output_is_demultiplexed():
     def chunk(stream, data):
         return bytes([stream, 0, 0, 0]) + len(data).to_bytes(4, "big") + data
@@ -514,9 +583,9 @@ def test_docker_output_is_demultiplexed():
 
 
 def test_stdin_reaches_the_command_unchanged():
-    cmd, env = _with_stdin(["cat"], "it's $HOME\n\"quoted\"\n", None)
+    cmd, env = _with_stdin(["cat"], 'it\'s $HOME\n"quoted"\n', None)
     result = subprocess.run(cmd, env={**os.environ, **env}, capture_output=True, text=True, check=True)
-    assert result.stdout == "it's $HOME\n\"quoted\"\n"
+    assert result.stdout == 'it\'s $HOME\n"quoted"\n'
 
 
 def test_port_check_works_without_ipv6(monkeypatch):
@@ -584,18 +653,28 @@ def test_new_owner_of_a_deleted_name_gets_new_volumes(client, as_user):
 
     async def launch() -> list[str]:
         create = mock.AsyncMock()
-        with mock.patch.multiple(
-            docker_mgr, provision_site_database=mock.AsyncMock(), create_container=create,
-            start_container=mock.AsyncMock(), _allocate_port=mock.AsyncMock(return_value=10222),
-        ), mock.patch("os.makedirs"):
+        with (
+            mock.patch.multiple(
+                docker_mgr,
+                provision_site_database=mock.AsyncMock(),
+                create_container=create,
+                start_container=mock.AsyncMock(),
+                _allocate_port=mock.AsyncMock(return_value=10222),
+            ),
+            mock.patch("os.makedirs"),
+        ):
             async with AsyncSessionLocal() as db:
                 await docker_mgr.launch_site_container(db, "reused.example.org", "8.2")
         return [bind.split(":")[0] for bind in create.call_args.kwargs["volumes"] if not bind.startswith("/")]
 
     def register_and_launch(owner: str) -> list[str]:
         with mock.patch.multiple(
-            "app.routers.domains", provision_domain_dns=mock.AsyncMock(), notify_push=mock.Mock(),
-            _localdns_sync_bg=mock.Mock(), _create_container_for_domain=mock.Mock(), spawn=mock.Mock(),
+            "app.routers.domains",
+            provision_domain_dns=mock.AsyncMock(),
+            notify_push=mock.Mock(),
+            _localdns_sync_bg=mock.Mock(),
+            _create_container_for_domain=mock.Mock(),
+            spawn=mock.Mock(),
         ):
             created = client.post("/api/domains/", json={"name": "reused.example.org"}, headers=as_user(owner))
         assert created.status_code == 201, created.text

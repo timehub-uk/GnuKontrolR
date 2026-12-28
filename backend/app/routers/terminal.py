@@ -6,6 +6,7 @@ Superadmin only.
 WebSocket connections use a single-use token (30 s) from a REST endpoint instead
 of the session token, which would otherwise end up in server logs.
 """
+
 import asyncio
 import json
 import os
@@ -39,22 +40,22 @@ async def _build_motd(user: User, db: AsyncSession) -> str:
         else select(Domain)
     )
     all_domains = result.scalars().all()
-    active  = sum(1 for d in all_domains if d.status == DomainStatus.active)
-    total   = len(all_domains)
+    active = sum(1 for d in all_domains if d.status == DomainStatus.active)
+    total = len(all_domains)
 
-    reset  = "\x1b[0m"
-    bold   = "\x1b[1m"
-    dim    = "\x1b[2m"
-    cyan   = "\x1b[36m"
-    green  = "\x1b[32m"
+    reset = "\x1b[0m"
+    bold = "\x1b[1m"
+    dim = "\x1b[2m"
+    cyan = "\x1b[36m"
+    green = "\x1b[32m"
     yellow = "\x1b[33m"
-    white  = "\x1b[97m"
+    white = "\x1b[97m"
 
     role_color = {
-        "superadmin": "\x1b[35m",   # magenta
-        "admin":      "\x1b[34m",   # blue
-        "reseller":   "\x1b[33m",   # yellow
-        "user":       "\x1b[32m",   # green
+        "superadmin": "\x1b[35m",  # magenta
+        "admin": "\x1b[34m",  # blue
+        "reseller": "\x1b[33m",  # yellow
+        "user": "\x1b[32m",  # green
     }.get(user.role.value if hasattr(user.role, "value") else str(user.role), white)
 
     lines = [
@@ -121,12 +122,21 @@ async def terminal_ws(websocket: WebSocket, ws_token: str = "", db: AsyncSession
     _set_winsize(master_fd, 24, 80)
 
     proc = await asyncio.create_subprocess_exec(
-        "/bin/bash", "--login", "+m",
-        stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+        "/bin/bash",
+        "--login",
+        "+m",
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
         close_fds=True,
         # The panel's own environment holds secrets, so the shell does not get it
-        env={"TERM": "xterm-256color", "HOME": "/app", "USER": "panelapi",
-             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "LANG": "C.UTF-8"},
+        env={
+            "TERM": "xterm-256color",
+            "HOME": "/app",
+            "USER": "panelapi",
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "LANG": "C.UTF-8",
+        },
     )
     os.close(slave_fd)
 
@@ -163,7 +173,7 @@ async def terminal_ws(websocket: WebSocket, ws_token: str = "", db: AsyncSession
                 break
 
     pty_task = asyncio.create_task(read_pty())
-    ws_task  = asyncio.create_task(read_ws())
+    ws_task = asyncio.create_task(read_ws())
 
     done, pending = await asyncio.wait(
         [pty_task, ws_task],

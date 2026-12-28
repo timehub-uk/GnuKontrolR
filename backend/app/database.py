@@ -55,7 +55,7 @@ if _DB_ENCRYPTION_KEY and _SQLCIPHER_AVAILABLE:
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlcipher_key(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
-        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39)*2)
+        safe_key = _DB_ENCRYPTION_KEY.replace(chr(39), chr(39) * 2)
         cursor.execute("PRAGMA key = '" + safe_key + "'")
         cursor.close()
 

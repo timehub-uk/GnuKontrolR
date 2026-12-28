@@ -1,4 +1,5 @@
 """Hosting plan CRUD endpoints (admin+)."""
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -135,7 +136,9 @@ async def delete_plan(plan_id: int, db: AsyncSession = Depends(get_db), _=Depend
 
 
 @router.post("/assign/{user_id}")
-async def assign_plan_to_user(user_id: int, body: AssignPlan, db: AsyncSession = Depends(get_db), _=Depends(require_admin)):
+async def assign_plan_to_user(
+    user_id: int, body: AssignPlan, db: AsyncSession = Depends(get_db), _=Depends(require_admin)
+):
     """Assign a hosting plan to a user, applying the plan's resource limits."""
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()

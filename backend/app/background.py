@@ -3,6 +3,7 @@
 asyncio keeps only a weak reference to a task, so a task that nobody holds can be
 garbage collected before it finishes. ``spawn`` keeps it alive and logs failures.
 """
+
 import asyncio
 import logging
 from typing import Coroutine

@@ -11,6 +11,7 @@ Entries are stored in the database (RequestLog model) and include:
   - duration (ms)
   - IP address (hashed for privacy)
 """
+
 import asyncio
 import json
 import logging
@@ -32,10 +33,10 @@ log = logging.getLogger("webpanel")
 
 router = APIRouter(prefix="/api/log", tags=["activity-log"])
 
-LOG_RETENTION = 1000      # keep last N entries per user
-_FLUSH_SECONDS = 2        # how long an entry may wait before it is stored
+LOG_RETENTION = 1000  # keep last N entries per user
+_FLUSH_SECONDS = 2  # how long an entry may wait before it is stored
 _PRUNE_SECONDS = 600
-_MAX_PENDING = 10_000     # drop new entries beyond this when the database is stuck
+_MAX_PENDING = 10_000  # drop new entries beyond this when the database is stuck
 _EVENTS_CHANNEL = "panel:activity"
 
 _pending: list[dict] = []
@@ -52,11 +53,18 @@ def record_request(
 ) -> None:
     """Queue one entry. ``activity_writer`` stores the queue in batches."""
     if len(_pending) < _MAX_PENDING:
-        _pending.append({
-            "user_id": user_id, "event_id": event_id, "method": method, "path": path,
-            "status": status, "duration_ms": round(duration_ms, 1), "ip_hash": ip_hash,
-            "created_at": datetime.now(timezone.utc),
-        })
+        _pending.append(
+            {
+                "user_id": user_id,
+                "event_id": event_id,
+                "method": method,
+                "path": path,
+                "status": status,
+                "duration_ms": round(duration_ms, 1),
+                "ip_hash": ip_hash,
+                "created_at": datetime.now(timezone.utc),
+            }
+        )
 
 
 async def flush_activity() -> None:
@@ -64,7 +72,7 @@ async def flush_activity() -> None:
     if not _pending:
         return
     batch = _pending[:]
-    del _pending[:len(batch)]
+    del _pending[: len(batch)]
     async with AsyncSessionLocal() as db:
         await db.execute(insert(RequestLog), batch)
         await db.commit()
@@ -74,19 +82,32 @@ async def flush_activity() -> None:
 async def _prune() -> None:
     """Keep only the most recent LOG_RETENTION entries per user."""
     async with AsyncSessionLocal() as db:
-        busy = (await db.execute(
-            select(RequestLog.user_id).group_by(RequestLog.user_id)
-            .having(func.count(RequestLog.id) > LOG_RETENTION)
-        )).scalars().all()
+        busy = (
+            (
+                await db.execute(
+                    select(RequestLog.user_id)
+                    .group_by(RequestLog.user_id)
+                    .having(func.count(RequestLog.id) > LOG_RETENTION)
+                )
+            )
+            .scalars()
+            .all()
+        )
         for user_id in busy:
             oldest_kept = (
-                select(RequestLog.id).where(RequestLog.user_id == user_id)
-                .order_by(RequestLog.id.desc()).offset(LOG_RETENTION - 1).limit(1)
+                select(RequestLog.id)
+                .where(RequestLog.user_id == user_id)
+                .order_by(RequestLog.id.desc())
+                .offset(LOG_RETENTION - 1)
+                .limit(1)
                 .scalar_subquery()
             )
-            await db.execute(delete(RequestLog).where(
-                RequestLog.user_id == user_id, RequestLog.id < oldest_kept,
-            ))
+            await db.execute(
+                delete(RequestLog).where(
+                    RequestLog.user_id == user_id,
+                    RequestLog.id < oldest_kept,
+                )
+            )
             await db.commit()
 
 
@@ -127,7 +148,7 @@ async def get_my_log(
     return {
         "user_id": user.id,
         "entries": [_serialize(e) for e in entries],
-        "total":   len(entries),
+        "total": len(entries),
     }
 
 
@@ -151,7 +172,7 @@ async def get_user_log(
     return {
         "user_id": user_id,
         "entries": [_serialize(e) for e in entries],
-        "total":   len(entries),
+        "total": len(entries),
     }
 
 
@@ -165,20 +186,20 @@ async def clear_my_log(db=Depends(get_db), user: User = Depends(get_current_user
 
 def _serialize(entry: RequestLog) -> dict:
     return {
-        "event_id":    entry.event_id,
-        "method":      entry.method,
-        "path":        entry.path,
-        "status":      entry.status,
+        "event_id": entry.event_id,
+        "method": entry.method,
+        "path": entry.path,
+        "status": entry.status,
         "duration_ms": entry.duration_ms,
-        "ip_hash":     entry.ip_hash,
-        "timestamp":   entry.created_at.isoformat(),
+        "ip_hash": entry.ip_hash,
+        "timestamp": entry.created_at.isoformat(),
     }
 
 
 # ── Live feed ─────────────────────────────────────────────────────────────────
 # Each connected SSE client has a queue in the worker that serves it. Events travel
 # between workers through Redis, or stay in this worker when Redis is not available.
-_SSE_CLIENTS: dict[int, list[asyncio.Queue]] = {}   # user_id → list of queues
+_SSE_CLIENTS: dict[int, list[asyncio.Queue]] = {}  # user_id → list of queues
 _WORKER = os.urandom(8).hex()
 
 
@@ -226,14 +247,14 @@ async def activity_listener() -> None:
 
 async def _sse_generator(user_id: int, queue: asyncio.Queue) -> AsyncGenerator[str, None]:
     """Yield SSE-formatted lines, keeping the connection alive with pings."""
-    yield "retry: 3000\n\n"   # tell the browser to retry after 3 s on disconnect
+    yield "retry: 3000\n\n"  # tell the browser to retry after 3 s on disconnect
     try:
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=15)
                 yield f"data: {json.dumps(event)}\n\n"
             except asyncio.TimeoutError:
-                yield ": ping\n\n"   # keep-alive comment line
+                yield ": ping\n\n"  # keep-alive comment line
     except asyncio.CancelledError:
         pass
     finally:
@@ -254,6 +275,6 @@ async def stream_activity(user: User = Depends(get_current_user_from_cookie)):
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",   # disable nginx buffering
+            "X-Accel-Buffering": "no",  # disable nginx buffering
         },
     )

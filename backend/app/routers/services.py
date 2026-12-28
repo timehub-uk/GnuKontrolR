@@ -6,6 +6,7 @@ Laravel, WordPress, Django, etc.
 
 All docker exec operations use the Docker HTTP API via docker-api-proxy.
 """
+
 import asyncio
 
 import httpx
@@ -78,10 +79,11 @@ CATALOGUE: dict[str, dict] = {
         "description": "World's most popular CMS. Installed via WP-CLI.",
         "icon": "🔵",
         "install_cmd": [
-            "bash", "-c",
+            "bash",
+            "-c",
             "wp core download --path=/var/www/html --allow-root && "
             "wp config create --path=/var/www/html --dbhost=$DB_HOST "
-            "--dbname=$DB_NAME --dbuser=$DB_USER --dbpass=$DB_PASS --allow-root"
+            "--dbname=$DB_NAME --dbuser=$DB_USER --dbpass=$DB_PASS --allow-root",
         ],
         "requires": ["nginx"],
         "incompatible": ["laravel", "django"],
@@ -101,11 +103,7 @@ CATALOGUE: dict[str, dict] = {
         "category": "python_framework",
         "description": "High-level Python web framework. Served via Gunicorn + Nginx.",
         "icon": "🐍",
-        "install_cmd": [
-            "bash", "-c",
-            "pip3 install django gunicorn && "
-            "django-admin startproject mysite /var/www/app"
-        ],
+        "install_cmd": ["bash", "-c", "pip3 install django gunicorn && django-admin startproject mysite /var/www/app"],
         "requires": ["nginx"],
         "incompatible": ["laravel", "wordpress"],
     },
@@ -157,6 +155,7 @@ CATALOGUE: dict[str, dict] = {
 # Helpers
 # ────────────────────────────────────────────────────────────────────────────
 
+
 def _run_in_container(domain: str, cmd: list[str], timeout: int = 120) -> tuple[int, str]:
     """Run a catalogue command. Blocking: call it from a worker thread."""
     try:
@@ -183,6 +182,7 @@ def _detect_installed(domain: str) -> dict[str, bool]:
 # Routes
 # ────────────────────────────────────────────────────────────────────────────
 
+
 @router.get("/catalogue")
 async def get_catalogue():
     """Return the full services catalogue."""
@@ -198,10 +198,17 @@ def _catalogue_entry(service_id: str) -> dict:
 
 def _set_container_env(domain: str, key: str, value: str) -> None:
     """Set KEY=value in the container's /etc/environment, replacing an earlier value."""
-    _run_in_container(domain, [
-        "sh", "-c", 'sed -i "/^$1=/d" /etc/environment; echo "$1=$2" >> /etc/environment',
-        "sh", key, value,
-    ])
+    _run_in_container(
+        domain,
+        [
+            "sh",
+            "-c",
+            'sed -i "/^$1=/d" /etc/environment; echo "$1=$2" >> /etc/environment',
+            "sh",
+            key,
+            value,
+        ],
+    )
 
 
 @router.get("/{domain}")
@@ -215,13 +222,16 @@ async def list_domain_services(row: Domain = Depends(require_domain_access)):
 
 
 class ServiceAction(BaseModel):
-    action: str   # enable | disable | install | uninstall | start | stop
+    action: str  # enable | disable | install | uninstall | start | stop
 
 
 _ACTIONS = {
-    "enable": "enable", "start": "enable",
-    "disable": "disable", "stop": "disable",
-    "install": "install", "uninstall": "uninstall",
+    "enable": "enable",
+    "start": "enable",
+    "disable": "disable",
+    "stop": "disable",
+    "install": "install",
+    "uninstall": "uninstall",
 }
 
 

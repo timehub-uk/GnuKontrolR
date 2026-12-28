@@ -3,6 +3,7 @@ Proxy to individual container internal APIs (port 9000).
 Allows the main panel to communicate with each domain container
 over the internal webpanel_net Docker network.
 """
+
 import re
 
 import httpx
@@ -32,7 +33,7 @@ def _container_api_url(domain: str, path: str) -> str:
 # The Docker internal bridge network is not reachable from the public internet.
 _TLS_VERIFY = False
 
-_MAX_UPLOAD = 100 * 1024 * 1024   # same limit as the container API
+_MAX_UPLOAD = 100 * 1024 * 1024  # same limit as the container API
 
 
 def site_token(row: Domain) -> str:
@@ -121,7 +122,7 @@ async def container_service_action(
 async def container_files(
     domain: str,
     path: str = "",
-    area: str = "public",   # public | uploads | private
+    area: str = "public",  # public | uploads | private
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -161,7 +162,9 @@ async def container_file_write(
     """Write / create a text file."""
     token = await _assert_domain_access(domain, user, db)
     area = area if area in ("public", "uploads", "private") else "public"
-    return await call_container("POST", domain, f"/files/{area}/write", token, json={"path": body.path, "content": body.content})
+    return await call_container(
+        "POST", domain, f"/files/{area}/write", token, json={"path": body.path, "content": body.content}
+    )
 
 
 @router.delete("/{domain}/files")
@@ -219,7 +222,10 @@ async def _forward_upload(domain: str, path: str, token: str, request: Request):
             raise HTTPException(413, "File too large (limit 100 MB). Use SFTP for bigger files.")
         chunks.append(chunk)
     return await call_container(
-        "POST", domain, path, token,
+        "POST",
+        domain,
+        path,
+        token,
         timeout=180,  # includes the virus scan
         content=b"".join(chunks),
         headers={"Content-Type": request.headers.get("content-type", "multipart/form-data")},
@@ -231,7 +237,9 @@ class ExecBody(BaseModel):
 
 
 @router.post("/{domain}/exec")
-async def container_exec(domain: str, body: ExecBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_exec(
+    domain: str, body: ExecBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """Run a whitelisted command inside the container (admin only)."""
     token = await _assert_domain_access(domain, user, db)
     return await call_container("POST", domain, "/exec", token, timeout=130, json={"command": body.command})
@@ -239,8 +247,11 @@ async def container_exec(domain: str, body: ExecBody, user=Depends(get_current_u
 
 # ── Config backup / restore proxy ─────────────────────────────────────────────
 
+
 @router.get("/{domain}/backups/{area}")
-async def container_list_backups(domain: str, area: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def container_list_backups(
+    domain: str, area: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """List rolling config snapshots for a given area (nginx/php/env/ssl)."""
     token = await _assert_domain_access(domain, user, db)
     return await call_container("GET", domain, f"/backups/{area}", token)
@@ -261,10 +272,13 @@ async def container_restore_backup(
 ):
     """Restore a config snapshot from the container's own history."""
     token = await _assert_domain_access(domain, user, db)
-    return await call_container("POST", domain, f"/restore/{area}", token, json={"filename": body.filename, "ts": body.ts})
+    return await call_container(
+        "POST", domain, f"/restore/{area}", token, json={"filename": body.filename, "ts": body.ts}
+    )
 
 
 # ── SFTP key management proxy ──────────────────────────────────────────────────
+
 
 @router.post("/{domain}/sftp/create")
 async def sftp_create(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
@@ -285,19 +299,23 @@ async def sftp_info(domain: str, user=Depends(get_current_user), db: AsyncSessio
 
 # ── SSL certificate upload proxy ──────────────────────────────────────────────
 
+
 class SslUploadBody(BaseModel):
     cert: str = ""
     key: str = ""
 
 
 @router.post("/{domain}/secure/ssl")
-async def upload_ssl(domain: str, body: SslUploadBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def upload_ssl(
+    domain: str, body: SslUploadBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """Upload a custom SSL certificate + private key to the domain container."""
     token = await _assert_domain_access(domain, user, db)
     return await call_container("POST", domain, "/secure/ssl", token, json={"cert": body.cert, "key": body.key})
 
 
 # ── Site backup proxy ──────────────────────────────────────────────────────────
+
 
 @router.get("/{domain}/site-backup/list")
 async def list_site_backups(domain: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
@@ -307,7 +325,7 @@ async def list_site_backups(domain: str, user=Depends(get_current_user), db: Asy
 
 
 class SiteBackupCreateBody(BaseModel):
-    type: str = "website"   # website | files | db | full
+    type: str = "website"  # website | files | db | full
 
 
 @router.post("/{domain}/site-backup/create")
@@ -321,11 +339,11 @@ async def create_site_backup(
     Records the backup in the DB with a unique ID, CSC verification token, and SHA-256 checksum.
     """
     token = await _assert_domain_access(domain, user, db)
-    result = await call_container("POST", domain, "/site-backup/create", token,
-                                  timeout=1800, json={"type": body.type})
+    result = await call_container("POST", domain, "/site-backup/create", token, timeout=1800, json={"type": body.type})
 
     # Record in DB with unique_id + csc_token + checksum_sha256 for verification
     from app.models.site_backup import SiteBackup
+
     record = SiteBackup(
         domain=domain,
         filename=result.get("filename", ""),
@@ -340,16 +358,19 @@ async def create_site_backup(
 
     return {
         **result,
-        "unique_id":  record.unique_id,
-        "csc_token":  record.csc_token,
+        "unique_id": record.unique_id,
+        "csc_token": record.csc_token,
         "checksum_sha256": record.checksum_sha256,
-        "db_id":      record.id,
+        "db_id": record.id,
     }
 
 
 @router.post("/{domain}/site-backup/upload")
 async def upload_site_backup(
-    domain: str, request: Request, user=Depends(get_current_user), db: AsyncSession = Depends(get_db),
+    domain: str,
+    request: Request,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Add a backup file that was downloaded earlier, so that it can be restored."""
     token = await _assert_domain_access(domain, user, db)
@@ -358,7 +379,10 @@ async def upload_site_backup(
 
 @router.post("/{domain}/site-backup/restore/{filename}")
 async def restore_site_backup(
-    domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db),
+    domain: str,
+    filename: str,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
     """Replace the site's files and databases with those in a backup."""
     token = await _assert_domain_access(domain, user, db)
@@ -367,7 +391,9 @@ async def restore_site_backup(
 
 
 @router.delete("/{domain}/site-backup/{filename}")
-async def delete_site_backup(domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def delete_site_backup(
+    domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """Delete a named site backup file from the domain container."""
     token = await _assert_domain_access(domain, user, db)
     _check_backup_name(filename)
@@ -380,13 +406,16 @@ def _check_backup_name(filename: str) -> None:
 
 
 @router.get("/{domain}/site-backup/download/{filename}")
-async def download_site_backup(domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def download_site_backup(
+    domain: str, filename: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
     """Stream a site backup file from the domain container."""
     token = await _assert_domain_access(domain, user, db)
     _check_backup_name(filename)
     client = panel_client(timeout=120, verify=_TLS_VERIFY)
     request = client.build_request(
-        "GET", _container_api_url(domain, f"/site-backup/download/{filename}"),
+        "GET",
+        _container_api_url(domain, f"/site-backup/download/{filename}"),
         headers={"Authorization": f"Bearer {token}"},
     )
     try:
@@ -407,7 +436,10 @@ async def download_site_backup(domain: str, filename: str, user=Depends(get_curr
     if "content-length" in r.headers:
         headers["Content-Length"] = r.headers["content-length"]
     return StreamingResponse(
-        r.aiter_raw(), media_type="application/gzip", headers=headers, background=BackgroundTask(_close),
+        r.aiter_raw(),
+        media_type="application/gzip",
+        headers=headers,
+        background=BackgroundTask(_close),
     )
 
 

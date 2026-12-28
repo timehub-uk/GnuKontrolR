@@ -19,6 +19,7 @@ Each AI container has:
 Admin-only management; start/stop triggered automatically by ai.py.
 Uses the Docker HTTP API via docker-api-proxy (no docker.sock).
 """
+
 import logging
 import re
 
@@ -26,8 +27,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import require_admin
 from app.docker_client import (
-    list_containers, inspect_container, create_container,
-    start_container, stop_container, remove_container,
+    list_containers,
+    inspect_container,
+    create_container,
+    start_container,
+    stop_container,
+    remove_container,
     exec_run,
 )
 from app.models.user import User
@@ -35,10 +40,10 @@ from app.models.user import User
 router = APIRouter(prefix="/api/ai-containers", tags=["ai-containers"])
 log = logging.getLogger("webpanel")
 
-NETWORK_NAME  = "webpanel_net"
-AI_IMAGE      = "python:3.12-slim"
-AI_MEMORY_MB  = 512
-AI_CPUS       = 1.0
+NETWORK_NAME = "webpanel_net"
+AI_IMAGE = "python:3.12-slim"
+AI_MEMORY_MB = 512
+AI_CPUS = 1.0
 
 # Known AI tool installers
 _TOOL_INSTALL = {
@@ -56,7 +61,7 @@ _TOOL_INSTALL = {
 
 
 def _ai_container_name(tool: str, username: str, user_id: int) -> str:
-    safe_user = re.sub(r'[^a-zA-Z0-9]', '_', username)[:20]
+    safe_user = re.sub(r"[^a-zA-Z0-9]", "_", username)[:20]
     return f"ai-{tool}-{safe_user}-{user_id}"
 
 
@@ -87,7 +92,7 @@ async def _ensure_ai_container(tool: str, user: User) -> str:
 
     name = _ai_container_name(
         tool,
-        user.username if hasattr(user, 'username') else user.email.split('@')[0],
+        user.username if hasattr(user, "username") else user.email.split("@")[0],
         user.id,
     )
 
@@ -170,6 +175,7 @@ async def _remove_ai_container(name: str) -> None:
 
 # ── Public helpers (used by ai.py) ─────────────────────────────────────────────
 
+
 async def get_or_create_ai_container(tool: str, user: User) -> str:
     """Called by ai.py — ensures container exists and returns name."""
     return await _ensure_ai_container(tool, user)
@@ -179,13 +185,14 @@ async def release_ai_container(tool: str, user: User) -> None:
     """Stop (but don't remove) the AI container after session ends."""
     name = _ai_container_name(
         tool,
-        user.username if hasattr(user, 'username') else user.email.split('@')[0],
+        user.username if hasattr(user, "username") else user.email.split("@")[0],
         user.id,
     )
     await _stop_ai_container(name)
 
 
 # ── Admin management endpoints ─────────────────────────────────────────────────
+
 
 @router.get("")
 async def list_ai_containers(_=Depends(require_admin)):
@@ -205,13 +212,15 @@ async def list_ai_containers(_=Depends(require_admin)):
         name = names[0].lstrip("/") if names else c.get("Id", "")[:12]
         status = c.get("Status", "")
         image = c.get("Image", "")
-        rows.append({
-            "name": name,
-            "status": status,
-            "image": image,
-            "tool":    labels.get("gnukontrolr.ai_tool", ""),
-            "user_id": labels.get("gnukontrolr.ai_user", ""),
-        })
+        rows.append(
+            {
+                "name": name,
+                "status": status,
+                "image": image,
+                "tool": labels.get("gnukontrolr.ai_tool", ""),
+                "user_id": labels.get("gnukontrolr.ai_user", ""),
+            }
+        )
     return {"containers": rows}
 
 

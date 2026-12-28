@@ -7,6 +7,7 @@ Usage:
 
 `push` saves to the DB and sends a background email to the superadmin.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -23,20 +24,20 @@ from sqlalchemy import select
 
 log = logging.getLogger("webpanel.notify")
 
-SMTP_HOST    = os.getenv("SMTP_HOST", "postfix")
-SMTP_PORT    = int(os.getenv("SMTP_PORT", "25"))
-SMTP_USER    = os.getenv("SMTP_USER", "")
-SMTP_PASS    = os.getenv("SMTP_PASS", "")
+SMTP_HOST = os.getenv("SMTP_HOST", "postfix")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "25"))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASS = os.getenv("SMTP_PASS", "")
 PANEL_DOMAIN = os.getenv("PANEL_DOMAIN", "localhost")
 
 
 # ── Internal helpers ───────────────────────────────────────────────────────────
 
+
 async def _get_superadmin_email(db: AsyncSession) -> str | None:
     from app.models.user import User, Role
-    result = await db.execute(
-        select(User.email).where(User.role == Role.superadmin).limit(1)
-    )
+
+    result = await db.execute(select(User.email).where(User.role == Role.superadmin).limit(1))
     return result.scalar_one_or_none()
 
 
@@ -45,8 +46,8 @@ def _send_email(to: str, subject: str, html: str) -> None:
     from_addr = f"noreply@{PANEL_DOMAIN}"
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"]    = f"GnuKontrolR <{from_addr}>"
-    msg["To"]      = to
+    msg["From"] = f"GnuKontrolR <{from_addr}>"
+    msg["To"] = to
     msg.attach(MIMEText(html, "html"))
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as s:
@@ -76,9 +77,10 @@ def _render_email(title: str, message: str, details: dict, ts: str) -> str:
         for k, v in details.items()
     )
     details_block = (
-        f'<table style="width:100%;border-collapse:collapse;margin-top:12px;">'
-        f'<tbody>{rows}</tbody></table>'
-    ) if rows else ""
+        (f'<table style="width:100%;border-collapse:collapse;margin-top:12px;"><tbody>{rows}</tbody></table>')
+        if rows
+        else ""
+    )
     return f"""
 <!DOCTYPE html>
 <html>
@@ -103,6 +105,7 @@ def _render_email(title: str, message: str, details: dict, ts: str) -> str:
 
 # ── Public API ─────────────────────────────────────────────────────────────────
 
+
 async def push(
     db: AsyncSession = None,  # kept for backward compat; always creates own session
     *,
@@ -120,16 +123,16 @@ async def push(
     from app.models.notification import Notification
 
     details = details or {}
-    ts      = datetime.now(timezone.utc)
+    ts = datetime.now(timezone.utc)
 
     async with _AsyncSessionLocal() as _db:
         notif = Notification(
-            type       = type,
-            title      = title,
-            message    = message,
-            details    = json.dumps(details),
-            is_read    = False,
-            created_at = ts,
+            type=type,
+            title=title,
+            message=message,
+            details=json.dumps(details),
+            is_read=False,
+            created_at=ts,
         )
         _db.add(notif)
         await _db.commit()
@@ -137,8 +140,6 @@ async def push(
 
     # Fire email in background — do not await so we don't block the request
     if admin_email:
-        html    = _render_email(title, message, details, ts.strftime("%Y-%m-%d %H:%M UTC"))
+        html = _render_email(title, message, details, ts.strftime("%Y-%m-%d %H:%M UTC"))
         subject = f"[GnuKontrolR] {title}"
-        asyncio.get_event_loop().run_in_executor(
-            None, _send_email, admin_email, subject, html
-        )
+        asyncio.get_event_loop().run_in_executor(None, _send_email, admin_email, subject, html)

@@ -1,4 +1,5 @@
 """WebPanel — FastAPI application entry point."""
+
 import asyncio
 import fcntl
 import hashlib
@@ -16,7 +17,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from pathlib import Path
 from prometheus_client import (
-    Counter, Gauge, generate_latest, CONTENT_TYPE_LATEST,
+    Counter,
+    Gauge,
+    generate_latest,
+    CONTENT_TYPE_LATEST,
 )
 import psutil
 
@@ -25,12 +29,16 @@ log = logging.getLogger("webpanel")
 # ── Debug level 5 → comprehensive.log ────────────────────────────────────────
 _DEBUG_LEVEL = int(os.environ.get("DEBUG_LEVEL", "0"))
 
+
 class _RedactSecrets(logging.Filter):
     """Remove tokens and passwords from log records (header dumps, URLs, HTTP client logs)."""
+
     _PATTERNS = (
         re.compile(r"(?i)(bearer\s+)[\w.~+/=-]+"),
         re.compile(r"(?i)([?&](?:\w*token|key|password)=)[^&\s'\"]+"),
-        re.compile(r"(?i)((?:authorization|cookie|set-cookie|x-api-key|x-signature|x-admin-pin)['\"]?\s*[:=,]\s*b?['\"])[^'\"]*"),
+        re.compile(
+            r"(?i)((?:authorization|cookie|set-cookie|x-api-key|x-signature|x-admin-pin)['\"]?\s*[:=,]\s*b?['\"])[^'\"]*"
+        ),
     )
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -48,9 +56,7 @@ if _DEBUG_LEVEL >= 5:
     _comp_handler = logging.FileHandler("/tmp/comprehensive.log", mode="a")
     _comp_handler.setLevel(logging.DEBUG)
     _comp_handler.addFilter(_RedactSecrets())
-    _comp_handler.setFormatter(logging.Formatter(
-        "%(asctime)s [%(levelname)s] %(name)s  %(message)s"
-    ))
+    _comp_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s  %(message)s"))
     # Capture everything: webpanel, sqlalchemy, httpx, uvicorn, fastapi
     for _lg_name in ("webpanel", "sqlalchemy.engine", "httpx", "uvicorn", "fastapi"):
         _lg = logging.getLogger(_lg_name)
@@ -63,18 +69,52 @@ else:
     # Default: ensure webpanel logger outputs INFO+ to stderr
     _handler = logging.StreamHandler()
     _handler.setLevel(logging.INFO)
-    _handler.setFormatter(logging.Formatter(
-        "%(asctime)s [%(levelname)s] %(name)s  %(message)s"
-    ))
+    _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s  %(message)s"))
     logging.getLogger("webpanel").setLevel(logging.INFO)
     logging.getLogger("webpanel").addHandler(_handler)
 # ─────────────────────────────────────────────────────────────────────────────
 
 from app.auth import _decode_token
 from app.database import DB_PATH, init_db, startup_lock
-from app.routers import auth, users, domains, server, docker_mgr, services, admin_content, container_proxy, security, activity_log, marketplace, ai, ai_admin, ai_containers, system_logs, dns, dns_sync, localdns, notifications, ip_rules, geo, scanner, email_security, fail2ban, cve, setup, crons, plans, compliance, mfa, data_retention, secondary_services, internal_tools
+from app.routers import (
+    auth,
+    users,
+    domains,
+    server,
+    docker_mgr,
+    services,
+    admin_content,
+    container_proxy,
+    security,
+    activity_log,
+    marketplace,
+    ai,
+    ai_admin,
+    ai_containers,
+    system_logs,
+    dns,
+    dns_sync,
+    localdns,
+    notifications,
+    ip_rules,
+    geo,
+    scanner,
+    email_security,
+    fail2ban,
+    cve,
+    setup,
+    crons,
+    plans,
+    compliance,
+    mfa,
+    data_retention,
+    secondary_services,
+    internal_tools,
+)
+
 try:
     from app.routers import terminal as _terminal_router
+
     _HAS_TERMINAL = True
 except Exception:
     _terminal_router = None
@@ -83,9 +123,9 @@ except Exception:
 
 # Prometheus metrics
 _req_counter = Counter("webpanel_http_requests_total", "Total HTTP requests", ["method", "path"])
-_cpu_gauge   = Gauge("webpanel_host_cpu_percent",  "Host CPU usage %")
-_mem_gauge   = Gauge("webpanel_host_mem_percent",  "Host memory usage %")
-_disk_gauge  = Gauge("webpanel_host_disk_percent", "Host disk usage %")
+_cpu_gauge = Gauge("webpanel_host_cpu_percent", "Host CPU usage %")
+_mem_gauge = Gauge("webpanel_host_mem_percent", "Host memory usage %")
+_disk_gauge = Gauge("webpanel_host_disk_percent", "Host disk usage %")
 
 
 async def _sync_acme_email() -> None:
@@ -141,6 +181,7 @@ async def _apply_saved_panel_config() -> None:
     """
     import json as _json
     import app.dns_helper as _dh
+
     _cfg_path = "/app/data/panel_config.json"
     try:
         with open(_cfg_path) as f:
@@ -148,12 +189,13 @@ async def _apply_saved_panel_config() -> None:
         if cfg.get("panel_domain"):
             _dh.PANEL_DOMAIN = cfg["panel_domain"]
         if cfg.get("server_ip"):
-            _dh.SERVER_IP     = cfg["server_ip"]
+            _dh.SERVER_IP = cfg["server_ip"]
             _dh._effective_ip = cfg["server_ip"]
         if cfg.get("acme_email"):
             os.environ["ACME_EMAIL"] = cfg["acme_email"]
-        log.info("Panel config loaded from %s: domain=%s ip=%s",
-                 _cfg_path, cfg.get("panel_domain"), cfg.get("server_ip"))
+        log.info(
+            "Panel config loaded from %s: domain=%s ip=%s", _cfg_path, cfg.get("panel_domain"), cfg.get("server_ip")
+        )
     except FileNotFoundError:
         pass  # first run — no saved config yet
     except Exception as exc:
@@ -167,16 +209,41 @@ async def _seed_consent_templates() -> None:
     from sqlalchemy import select as _sel
 
     templates = [
-        {"consent_type": "privacy_policy", "version": "1.0", "title": "Privacy Policy Acceptance",
-         "body": "I accept the Privacy Policy and agree to the processing of my personal data as described.", "is_required": True},
-        {"consent_type": "terms_of_service", "version": "1.0", "title": "Terms of Service Acceptance",
-         "body": "I accept the Terms of Service and agree to use the platform in accordance with them.", "is_required": True},
-        {"consent_type": "cookies", "version": "1.0", "title": "Cookie Consent",
-         "body": "I consent to the use of essential cookies required for platform functionality.", "is_required": True},
-        {"consent_type": "marketing", "version": "1.0", "title": "Marketing Communications",
-         "body": "I consent to receive marketing communications about platform features and updates.", "is_required": False},
-        {"consent_type": "data_processing", "version": "1.0", "title": "Data Processing Consent",
-         "body": "I consent to the processing of my personal data for the purposes of providing platform services.", "is_required": True},
+        {
+            "consent_type": "privacy_policy",
+            "version": "1.0",
+            "title": "Privacy Policy Acceptance",
+            "body": "I accept the Privacy Policy and agree to the processing of my personal data as described.",
+            "is_required": True,
+        },
+        {
+            "consent_type": "terms_of_service",
+            "version": "1.0",
+            "title": "Terms of Service Acceptance",
+            "body": "I accept the Terms of Service and agree to use the platform in accordance with them.",
+            "is_required": True,
+        },
+        {
+            "consent_type": "cookies",
+            "version": "1.0",
+            "title": "Cookie Consent",
+            "body": "I consent to the use of essential cookies required for platform functionality.",
+            "is_required": True,
+        },
+        {
+            "consent_type": "marketing",
+            "version": "1.0",
+            "title": "Marketing Communications",
+            "body": "I consent to receive marketing communications about platform features and updates.",
+            "is_required": False,
+        },
+        {
+            "consent_type": "data_processing",
+            "version": "1.0",
+            "title": "Data Processing Consent",
+            "body": "I consent to the processing of my personal data for the purposes of providing platform services.",
+            "is_required": True,
+        },
     ]
 
     async with _ASL() as session:
@@ -278,7 +345,7 @@ async def _request_body_size_limit(request: Request, call_next):
             if int(content_length) > MAX_BODY:
                 return JSONResponse(
                     status_code=413,
-                    content={"detail": f"Request body too large. Maximum size is {MAX_BODY // (1024*1024)}MB."},
+                    content={"detail": f"Request body too large. Maximum size is {MAX_BODY // (1024 * 1024)}MB."},
                 )
     response = await call_next(request)
     return response
@@ -308,19 +375,19 @@ async def _request_lifecycle(request: Request, call_next):
     response.headers["X-Request-ID"] = event_id
 
     # Security headers (applied to every response including the SPA)
-    response.headers["X-Content-Type-Options"]         = "nosniff"
-    response.headers["X-Frame-Options"]                = "DENY"
-    response.headers["Referrer-Policy"]                = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"]             = "camera=(), microphone=(), geolocation=(), payment=()"
-    response.headers["Cross-Origin-Opener-Policy"]     = "same-origin"
-    response.headers["Cross-Origin-Resource-Policy"]   = "same-site"
-    response.headers["Cross-Origin-Embedder-Policy"]   = "require-corp"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-site"
+    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     # CSP — strict policy: no unsafe-inline for scripts (bundled JS only),
     # inline styles allowed for Tailwind/framer-motion, data URIs for images/fonts
     is_dev = not _IS_PRODUCTION
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        f"script-src 'self'{' \'unsafe-inline\'' if is_dev else ''}; "
+        f"script-src 'self'{" 'unsafe-inline'" if is_dev else ''}; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https:; "
         "font-src 'self' data:; "
@@ -332,17 +399,22 @@ async def _request_lifecycle(request: Request, call_next):
 
     log.info(
         "%s %s → %s  [%sms] event=%s",
-        request.method, request.url.path,
-        response.status_code, elapsed_ms, event_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        elapsed_ms,
+        event_id,
     )
 
     if _DEBUG_LEVEL >= 5:
         _qs = str(request.url.query)
         log.debug(
             "[D5] %s %s%s → %s [%sms] headers=%s event=%s",
-            request.method, request.url.path,
+            request.method,
+            request.url.path,
             ("?" + _qs) if _qs else "",
-            response.status_code, elapsed_ms,
+            response.status_code,
+            elapsed_ms,
             dict(request.headers),
             event_id,
         )
@@ -354,11 +426,17 @@ async def _request_lifecycle(request: Request, call_next):
         if user_id:
             ip_raw = request.client.host if request.client else "unknown"
             activity_log.record_request(
-                user_id, event_id, request.method, request.url.path, response.status_code,
-                elapsed_ms, hashlib.sha256(ip_raw.encode()).hexdigest()[:16],
+                user_id,
+                event_id,
+                request.method,
+                request.url.path,
+                response.status_code,
+                elapsed_ms,
+                hashlib.sha256(ip_raw.encode()).hexdigest()[:16],
             )
 
     return response
+
 
 @app.middleware("http")
 async def _csrf_protection(request: Request, call_next):
@@ -370,7 +448,9 @@ async def _csrf_protection(request: Request, call_next):
     """
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/"):
         # Allow auth endpoints (login/register/MFA don't need CSRF)
-        if not any(request.url.path.startswith(p) for p in ("/api/auth/token", "/api/auth/mfa-verify", "/api/auth/register")):
+        if not any(
+            request.url.path.startswith(p) for p in ("/api/auth/token", "/api/auth/mfa-verify", "/api/auth/register")
+        ):
             x_requested_with = request.headers.get("X-Requested-With", "")
             if x_requested_with.lower() != "xmlhttprequest":
                 log.warning("CSRF check failed for %s %s (missing X-Requested-With)", request.method, request.url.path)
@@ -402,6 +482,7 @@ async def _session_idle_timeout(request: Request, call_next):
             try:
                 import jwt as _jwt
                 from app.auth import SECRET_KEY, ALGORITHM
+
                 payload = _jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
                 now = __import__("time").time()
                 iat = payload.get("iat", 0)
@@ -474,9 +555,11 @@ async def prometheus_metrics(request: Request):
     _disk_gauge.set(psutil.disk_usage("/").percent)
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
+
 # Serve built React frontend in production
 STATIC_DIR = Path(__file__).parent.parent / "frontend" / "dist"
 if STATIC_DIR.exists():
+
     class _HashedAssets(StaticFiles):
         """Vite puts a content hash in every asset name, so browsers may keep them."""
 

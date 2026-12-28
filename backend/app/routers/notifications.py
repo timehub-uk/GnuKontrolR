@@ -8,6 +8,7 @@ POST   /api/notifications/read-all       — mark all read
 DELETE /api/notifications/{id}           — delete single
 DELETE /api/notifications                — clear all
 """
+
 import json
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,20 +28,20 @@ def _fmt(n: Notification) -> dict:
     except Exception:
         details = {}
     return {
-        "id":         n.id,
-        "type":       n.type,
-        "title":      n.title,
-        "message":    n.message,
-        "details":    details,
-        "is_read":    n.is_read,
+        "id": n.id,
+        "type": n.type,
+        "title": n.title,
+        "message": n.message,
+        "details": details,
+        "is_read": n.is_read,
         "created_at": n.created_at.isoformat() if n.created_at else None,
     }
 
 
 @router.get("/unread-count")
 async def unread_count(
-    db:   AsyncSession = Depends(get_db),
-    _user: User        = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
 ):
     result = await db.execute(
         select(func.count()).select_from(Notification).where(Notification.is_read == False)  # noqa: E712
@@ -50,34 +51,28 @@ async def unread_count(
 
 @router.get("")
 async def list_notifications(
-    db:   AsyncSession = Depends(get_db),
-    _user: User        = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
 ):
-    result = await db.execute(
-        select(Notification)
-        .order_by(Notification.created_at.desc())
-        .limit(200)
-    )
+    result = await db.execute(select(Notification).order_by(Notification.created_at.desc()).limit(200))
     return [_fmt(n) for n in result.scalars().all()]
 
 
 @router.post("/{notif_id}/read")
 async def mark_read(
     notif_id: int,
-    db:       AsyncSession = Depends(get_db),
-    _user:    User         = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
 ):
-    await db.execute(
-        update(Notification).where(Notification.id == notif_id).values(is_read=True)
-    )
+    await db.execute(update(Notification).where(Notification.id == notif_id).values(is_read=True))
     await db.commit()
     return {"ok": True}
 
 
 @router.post("/read-all")
 async def mark_all_read(
-    db:    AsyncSession = Depends(get_db),
-    _user: User         = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
 ):
     await db.execute(update(Notification).values(is_read=True))
     await db.commit()
@@ -87,8 +82,8 @@ async def mark_all_read(
 @router.delete("/{notif_id}", status_code=204)
 async def delete_notification(
     notif_id: int,
-    db:       AsyncSession = Depends(get_db),
-    _user:    User         = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
 ):
     n = await db.get(Notification, notif_id)
     if not n:
@@ -99,8 +94,8 @@ async def delete_notification(
 
 @router.delete("", status_code=204)
 async def clear_all(
-    db:    AsyncSession = Depends(get_db),
-    _user: User         = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
 ):
     await db.execute(delete(Notification))
     await db.commit()

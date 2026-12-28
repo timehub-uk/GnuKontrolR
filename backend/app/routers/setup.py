@@ -1,4 +1,5 @@
 """First-time setup wizard — status, completion, and cron creation."""
+
 import base64
 import logging
 import os
@@ -29,9 +30,18 @@ _HOST_INSTALL_DIR = os.environ.get("HOST_INSTALL_DIR", "/opt/gnukontrolr")
 
 # Wizard steps that /step may set
 _STEP_FIELDS = (
-    "secrets_changed", "fail2ban_done", "geo_block_done", "grafana_done",
-    "backup_cron_set", "cve_cron_set", "update_cron_set", "services_pruned",
-    "mfa_configured", "dsar_contact_set", "data_retention_set", "consent_seeded",
+    "secrets_changed",
+    "fail2ban_done",
+    "geo_block_done",
+    "grafana_done",
+    "backup_cron_set",
+    "cve_cron_set",
+    "update_cron_set",
+    "services_pruned",
+    "mfa_configured",
+    "dsar_contact_set",
+    "data_retention_set",
+    "consent_seeded",
     "privacy_policy_done",
 )
 
@@ -48,6 +58,7 @@ async def _get_or_create_state(db: AsyncSession) -> SetupState:
 
 
 # ── Secrets Vault endpoints (security matrix) ─────────────────────────────
+
 
 @router.get("/secrets/vault")
 async def secrets_vault_status():
@@ -75,6 +86,7 @@ async def secrets_manifest():
 
 
 # ── Setup wizard status ────────────────────────────────────────────────────
+
 
 @router.get("/status")
 async def get_setup_status(
@@ -172,13 +184,20 @@ async def create_crons(body: CronChoice, db: AsyncSession = Depends(get_db)):
 @router.get("/crons/status")
 async def cron_status(db: AsyncSession = Depends(get_db)):
     state = await _get_or_create_state(db)
-    entries = [name for name, on in (
-        ("backup", state.backup_cron_set), ("cve", state.cve_cron_set), ("update", state.update_cron_set),
-    ) if on]
+    entries = [
+        name
+        for name, on in (
+            ("backup", state.backup_cron_set),
+            ("cve", state.cve_cron_set),
+            ("update", state.update_cron_set),
+        )
+        if on
+    ]
     return {"enabled": bool(entries), "entries": entries}
 
 
 # ── Administrator password ─────────────────────────────────────────────────
+
 
 class AdminPassword(BaseModel):
     new_password: str
@@ -211,49 +230,77 @@ async def set_admin_password(
 
 _FILTERS: dict[str, str] = {
     "gnu-traefik": (
-        '[Definition]\n'
-        'failregex = ^<HOST> - - \\S+ "\\w+ /[^"]*" (401|403) \\d+ ".*" ".*"$\n'
-        'ignoreregex =\n'
+        '[Definition]\nfailregex = ^<HOST> - - \\S+ "\\w+ /[^"]*" (401|403) \\d+ ".*" ".*"$\nignoreregex =\n'
     ),
     "gnu-panel-api": (
-        '[Definition]\n'
-        'failregex = ^.*?INFO:     <HOST>:\\d+ - "POST /api/auth/token HTTP/.*" 401\\b\n'
-        'ignoreregex =\n'
+        '[Definition]\nfailregex = ^.*?INFO:     <HOST>:\\d+ - "POST /api/auth/token HTTP/.*" 401\\b\nignoreregex =\n'
     ),
     "gnu-postfix": (
-        '[Definition]\n'
-        'failregex = ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL (LOGIN|PLAIN) authentication failed\\b\n'
-        '            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: lost connection after AUTH\\b\n'
-        '            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL authentication failed\\b\n'
-        'ignoreregex =\n'
+        "[Definition]\n"
+        "failregex = ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL (LOGIN|PLAIN) authentication failed\\b\n"
+        "            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: lost connection after AUTH\\b\n"
+        "            ^.*?postfix/smtpd\\[\\d+\\]: warning: .*\\[<HOST>\\]: SASL authentication failed\\b\n"
+        "ignoreregex =\n"
     ),
     "gnu-dovecot": (
-        '[Definition]\n'
-        'failregex = ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?(?:Authentication failed|aborted login|disconnected).*?\\[<HOST>\\]\\b\n'
-        '            ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?\\[<HOST>\\].*?(?:Authentication failed|aborted login|disconnected)\\b\n'
-        'ignoreregex =\n'
+        "[Definition]\n"
+        "failregex = ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?(?:Authentication failed|aborted login|disconnected).*?\\[<HOST>\\]\\b\n"
+        "            ^.*?dovecot.*?auth(?:-worker)?:\\s+(?:Error|Info|Warning):\\s+.*?\\[<HOST>\\].*?(?:Authentication failed|aborted login|disconnected)\\b\n"
+        "ignoreregex =\n"
     ),
 }
 
 _JAILS_CONF: list[dict] = [
-    {"name": "sshd", "port": "ssh", "filter_name": "sshd", "logpath": "/var/log/auth.log",
-     "maxretry": 5, "findtime": 600, "bantime": 3600, "comment": "SSH brute-force protection"},
-    {"name": "gnu-traefik", "port": "http,https", "filter_name": "gnu-traefik",
-     "logpath": "/var/log/containers/webpanel_traefik.log",
-     "maxretry": 10, "findtime": 600, "bantime": 3600,
-     "comment": "Traefik unauthorized access (401/403)"},
-    {"name": "gnu-panel-api", "port": "http,https", "filter_name": "gnu-panel-api",
-     "logpath": "/var/log/containers/webpanel_api.log",
-     "maxretry": 5, "findtime": 300, "bantime": 7200,
-     "comment": "Panel API failed login attempts"},
-    {"name": "gnu-postfix", "port": "smtp,submission", "filter_name": "gnu-postfix",
-     "logpath": "/var/log/containers/webpanel_postfix.log",
-     "maxretry": 3, "findtime": 300, "bantime": 86400,
-     "comment": "Postfix SASL auth failures"},
-    {"name": "gnu-dovecot", "port": "imap,imaps,pop3,pop3s", "filter_name": "gnu-dovecot",
-     "logpath": "/var/log/containers/webpanel_dovecot.log",
-     "maxretry": 3, "findtime": 300, "bantime": 86400,
-     "comment": "Dovecot IMAP/POP3 auth failures"},
+    {
+        "name": "sshd",
+        "port": "ssh",
+        "filter_name": "sshd",
+        "logpath": "/var/log/auth.log",
+        "maxretry": 5,
+        "findtime": 600,
+        "bantime": 3600,
+        "comment": "SSH brute-force protection",
+    },
+    {
+        "name": "gnu-traefik",
+        "port": "http,https",
+        "filter_name": "gnu-traefik",
+        "logpath": "/var/log/containers/webpanel_traefik.log",
+        "maxretry": 10,
+        "findtime": 600,
+        "bantime": 3600,
+        "comment": "Traefik unauthorized access (401/403)",
+    },
+    {
+        "name": "gnu-panel-api",
+        "port": "http,https",
+        "filter_name": "gnu-panel-api",
+        "logpath": "/var/log/containers/webpanel_api.log",
+        "maxretry": 5,
+        "findtime": 300,
+        "bantime": 7200,
+        "comment": "Panel API failed login attempts",
+    },
+    {
+        "name": "gnu-postfix",
+        "port": "smtp,submission",
+        "filter_name": "gnu-postfix",
+        "logpath": "/var/log/containers/webpanel_postfix.log",
+        "maxretry": 3,
+        "findtime": 300,
+        "bantime": 86400,
+        "comment": "Postfix SASL auth failures",
+    },
+    {
+        "name": "gnu-dovecot",
+        "port": "imap,imaps,pop3,pop3s",
+        "filter_name": "gnu-dovecot",
+        "logpath": "/var/log/containers/webpanel_dovecot.log",
+        "maxretry": 3,
+        "findtime": 300,
+        "bantime": 86400,
+        "comment": "Dovecot IMAP/POP3 auth failures",
+    },
 ]
 
 _TAILER_SCRIPT_START = """#!/usr/bin/env bash
@@ -298,15 +345,15 @@ WantedBy=multi-user.target
 """
 
 _JAIL_DEFAULTS_CONF = (
-    '# GnuKontrolR fail2ban defaults — do not edit manually\n'
-    '[DEFAULT]\n'
-    'bantime = 3600\n'
-    'findtime = 600\n'
-    'maxretry = 5\n'
-    'banaction = nftables-multiport\n'
-    'banaction_allports = nftables-allports\n'
-    'ignoreip = 127.0.0.1/8 ::1 172.30.0.0/16\n'
-    'backend = auto\n'
+    "# GnuKontrolR fail2ban defaults — do not edit manually\n"
+    "[DEFAULT]\n"
+    "bantime = 3600\n"
+    "findtime = 600\n"
+    "maxretry = 5\n"
+    "banaction = nftables-multiport\n"
+    "banaction_allports = nftables-allports\n"
+    "ignoreip = 127.0.0.1/8 ::1 172.30.0.0/16\n"
+    "backend = auto\n"
 )
 
 
@@ -361,12 +408,15 @@ async def setup_fail2ban(db: AsyncSession = Depends(get_db)):
             f"filter   = {cfg['filter_name']}\n"
             f"logpath  = {cfg['logpath']}\n"
         )
-    await _configure_host(files, [
-        "command -v fail2ban-client >/dev/null || { echo 'fail2ban is not installed on the server'; exit 1; }",
-        "systemctl daemon-reload",
-        "systemctl enable --now docker-log-tailers",
-        "systemctl restart fail2ban",
-    ])
+    await _configure_host(
+        files,
+        [
+            "command -v fail2ban-client >/dev/null || { echo 'fail2ban is not installed on the server'; exit 1; }",
+            "systemctl daemon-reload",
+            "systemctl enable --now docker-log-tailers",
+            "systemctl restart fail2ban",
+        ],
+    )
 
     # Create jail records in the database if they do not exist yet
     existing = {j.name for j in (await db.execute(select(Fail2banJail))).scalars().all()}
@@ -374,9 +424,15 @@ async def setup_fail2ban(db: AsyncSession = Depends(get_db)):
     for cfg in _JAILS_CONF:
         if cfg["name"] not in existing:
             jail = Fail2banJail(
-                name=cfg["name"], port=cfg["port"], filter_name=cfg["filter_name"],
-                logpath=cfg["logpath"], maxretry=cfg["maxretry"], findtime=cfg["findtime"],
-                bantime=cfg["bantime"], comment=cfg["comment"], enabled=True,
+                name=cfg["name"],
+                port=cfg["port"],
+                filter_name=cfg["filter_name"],
+                logpath=cfg["logpath"],
+                maxretry=cfg["maxretry"],
+                findtime=cfg["findtime"],
+                bantime=cfg["bantime"],
+                comment=cfg["comment"],
+                enabled=True,
             )
             db.add(jail)
             created.append(jail.name)

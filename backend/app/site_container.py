@@ -1,4 +1,5 @@
 """Settings shared by every code path that creates a customer site container."""
+
 import hashlib
 import os
 import re
@@ -58,8 +59,9 @@ async def ensure_db_credentials(db: AsyncSession, domain: str) -> tuple[str, str
     return name, row.db_user, row.db_password
 
 
-def site_env(domain: str, db_name: str, db_user: str, db_pass: str,
-             api_token: str, web_server: str = "nginx") -> list[str]:
+def site_env(
+    domain: str, db_name: str, db_user: str, db_pass: str, api_token: str, web_server: str = "nginx"
+) -> list[str]:
     """Environment for a site container. Never include shared platform credentials."""
     return [
         f"DOMAIN={domain}",
@@ -74,8 +76,7 @@ def site_env(domain: str, db_name: str, db_user: str, db_pass: str,
     ]
 
 
-def site_volumes(prefix: str, doc_root: str, app_cache: str,
-                 existing: dict[str, str] | None = None) -> list[str]:
+def site_volumes(prefix: str, doc_root: str, app_cache: str, existing: dict[str, str] | None = None) -> list[str]:
     """Bind list for a site container.
 
     *prefix* names the volumes and must be unique per site.  *existing* maps

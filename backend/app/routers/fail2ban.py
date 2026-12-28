@@ -7,6 +7,7 @@ per-domain Traefik ipDenyList rules).
 
 Admin-only endpoints throughout.
 """
+
 import asyncio
 import ipaddress
 import os
@@ -27,11 +28,12 @@ from app.models.country_data import CountryData
 
 router = APIRouter(prefix="/api/fail2ban", tags=["fail2ban"])
 
-JAIL_D_DIR  = Path(os.environ.get("FAIL2BAN_JAIL_DIR", "/etc/fail2ban/jail.d"))
-IPSET_NAME  = "webpanel-geo-block"
+JAIL_D_DIR = Path(os.environ.get("FAIL2BAN_JAIL_DIR", "/etc/fail2ban/jail.d"))
+IPSET_NAME = "webpanel-geo-block"
 IPTABLES_CHAIN = "WEBPANEL-GEO"
 
 # ── Jail endpoints ─────────────────────────────────────────────────────────────
+
 
 @router.get("/jails")
 async def list_jails(_=Depends(require_admin), db: AsyncSession = Depends(get_db)):
@@ -41,9 +43,15 @@ async def list_jails(_=Depends(require_admin), db: AsyncSession = Depends(get_db
 
 def _jail_dict(j: Fail2banJail) -> dict:
     return {
-        "id": j.id, "name": j.name, "enabled": j.enabled,
-        "maxretry": j.maxretry, "findtime": j.findtime, "bantime": j.bantime,
-        "port": j.port, "filter_name": j.filter_name, "logpath": j.logpath,
+        "id": j.id,
+        "name": j.name,
+        "enabled": j.enabled,
+        "maxretry": j.maxretry,
+        "findtime": j.findtime,
+        "bantime": j.bantime,
+        "port": j.port,
+        "filter_name": j.filter_name,
+        "logpath": j.logpath,
         "comment": j.comment,
         "created_at": j.created_at.isoformat() if j.created_at else None,
     }
@@ -63,7 +71,7 @@ class JailIn(BaseModel):
 
 @router.post("/jails")
 async def create_jail(body: JailIn, _=Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    if not re.match(r'^[a-z0-9_\-]+$', body.name):
+    if not re.match(r"^[a-z0-9_\-]+$", body.name):
         raise HTTPException(400, "Jail name must be lowercase alphanumeric + hyphens/underscores")
     existing = (await db.execute(select(Fail2banJail).where(Fail2banJail.name == body.name))).scalar_one_or_none()
     if existing:
@@ -113,6 +121,7 @@ async def delete_jail(jail_id: int, _=Depends(require_admin), db: AsyncSession =
 
 # ── Conf file writer ───────────────────────────────────────────────────────────
 
+
 async def _write_jail_conf(jail: Fail2banJail) -> None:
     """Write /etc/fail2ban/jail.d/webpanel-{name}.conf from a Fail2banJail row."""
     JAIL_D_DIR.mkdir(parents=True, exist_ok=True)
@@ -158,15 +167,20 @@ def _remove_jail_conf(name: str) -> None:
 async def _reload_fail2ban() -> None:
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, lambda: subprocess.run(
-            ["fail2ban-client", "reload"],
-            capture_output=True, timeout=10,
-        ))
+        await loop.run_in_executor(
+            None,
+            lambda: subprocess.run(
+                ["fail2ban-client", "reload"],
+                capture_output=True,
+                timeout=10,
+            ),
+        )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass  # fail2ban not installed on this host — ignore
 
 
 # ── POST /api/fail2ban/apply-all-jails ────────────────────────────────────────
+
 
 @router.post("/apply-all-jails")
 async def apply_all_jails(_=Depends(require_admin), db: AsyncSession = Depends(get_db)):
@@ -183,6 +197,7 @@ async def apply_all_jails(_=Depends(require_admin), db: AsyncSession = Depends(g
 
 # ── Ban endpoints ──────────────────────────────────────────────────────────────
 
+
 @router.get("/bans")
 async def list_bans(
     active_only: bool = True,
@@ -198,10 +213,14 @@ async def list_bans(
 
 def _ban_dict(b: Fail2banBan) -> dict:
     return {
-        "id": b.id, "ip": b.ip, "jail": b.jail, "reason": b.reason,
+        "id": b.id,
+        "ip": b.ip,
+        "jail": b.jail,
+        "reason": b.reason,
         "banned_at": b.banned_at.isoformat() if b.banned_at else None,
         "expires_at": b.expires_at.isoformat() if b.expires_at else None,
-        "active": b.active, "banned_by": b.banned_by,
+        "active": b.active,
+        "banned_by": b.banned_by,
     }
 
 
@@ -209,7 +228,7 @@ class BanIn(BaseModel):
     ip: str
     jail: str = "webpanel-manual"
     reason: str = ""
-    bantime: int = 3600   # seconds; -1 = permanent
+    bantime: int = 3600  # seconds; -1 = permanent
 
 
 @router.post("/bans")
@@ -222,11 +241,16 @@ async def create_ban(body: BanIn, user=Depends(require_admin), db: AsyncSession 
     expires = None
     if body.bantime > 0:
         from datetime import timedelta
+
         expires = datetime.now(timezone.utc) + timedelta(seconds=body.bantime)
 
     ban = Fail2banBan(
-        ip=body.ip, jail=body.jail, reason=body.reason,
-        expires_at=expires, active=True, banned_by=f"admin:{user.id}",
+        ip=body.ip,
+        jail=body.jail,
+        reason=body.reason,
+        expires_at=expires,
+        active=True,
+        banned_by=f"admin:{user.id}",
     )
     db.add(ban)
     await db.commit()
@@ -250,10 +274,14 @@ async def unban(ban_id: int, _=Depends(require_admin), db: AsyncSession = Depend
 async def _fail2ban_ban(ip: str, jail: str, bantime: int) -> None:
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, lambda: subprocess.run(
-            ["fail2ban-client", "set", jail, "banip", ip],
-            capture_output=True, timeout=10,
-        ))
+        await loop.run_in_executor(
+            None,
+            lambda: subprocess.run(
+                ["fail2ban-client", "set", jail, "banip", ip],
+                capture_output=True,
+                timeout=10,
+            ),
+        )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
@@ -261,34 +289,40 @@ async def _fail2ban_ban(ip: str, jail: str, bantime: int) -> None:
 async def _fail2ban_unban(ip: str, jail: str) -> None:
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, lambda: subprocess.run(
-            ["fail2ban-client", "set", jail, "unbanip", ip],
-            capture_output=True, timeout=10,
-        ))
+        await loop.run_in_executor(
+            None,
+            lambda: subprocess.run(
+                ["fail2ban-client", "set", jail, "unbanip", ip],
+                capture_output=True,
+                timeout=10,
+            ),
+        )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
 
 # ── Geo-block endpoints ────────────────────────────────────────────────────────
 
+
 @router.get("/geo-blocks")
 async def list_geo_blocks(_=Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    rows = (await db.execute(
-        select(GeoBlockRule).order_by(GeoBlockRule.country_name)
-    )).scalars().all()
+    rows = (await db.execute(select(GeoBlockRule).order_by(GeoBlockRule.country_name))).scalars().all()
     return {"rules": [_geo_dict(r) for r in rows]}
 
 
 def _geo_dict(r: GeoBlockRule) -> dict:
     return {
-        "id": r.id, "country_code": r.country_code, "country_name": r.country_name,
-        "blocked": r.blocked, "ipset_applied": r.ipset_applied,
+        "id": r.id,
+        "country_code": r.country_code,
+        "country_name": r.country_name,
+        "blocked": r.blocked,
+        "ipset_applied": r.ipset_applied,
         "updated_at": r.updated_at.isoformat() if r.updated_at else None,
     }
 
 
 class GeoBlockIn(BaseModel):
-    country_code: str   # ISO 3166-1 alpha-2
+    country_code: str  # ISO 3166-1 alpha-2
     country_name: str
     blocked: bool = True
 
@@ -296,12 +330,10 @@ class GeoBlockIn(BaseModel):
 @router.post("/geo-blocks")
 async def set_geo_block(body: GeoBlockIn, _=Depends(require_admin), db: AsyncSession = Depends(get_db)):
     cc = body.country_code.upper()
-    if not re.match(r'^[A-Z]{2}$', cc):
+    if not re.match(r"^[A-Z]{2}$", cc):
         raise HTTPException(400, "country_code must be 2-letter ISO 3166-1")
 
-    existing = (await db.execute(
-        select(GeoBlockRule).where(GeoBlockRule.country_code == cc)
-    )).scalar_one_or_none()
+    existing = (await db.execute(select(GeoBlockRule).where(GeoBlockRule.country_code == cc))).scalar_one_or_none()
 
     if existing:
         existing.blocked = body.blocked
@@ -324,9 +356,7 @@ async def set_geo_block(body: GeoBlockIn, _=Depends(require_admin), db: AsyncSes
 @router.post("/geo-blocks/apply-all")
 async def apply_all_geo_blocks(_=Depends(require_admin), db: AsyncSession = Depends(get_db)):
     """Rebuild the iptables ipset from all blocked countries in DB."""
-    blocked = (await db.execute(
-        select(GeoBlockRule).where(GeoBlockRule.blocked == True)
-    )).scalars().all()
+    blocked = (await db.execute(select(GeoBlockRule).where(GeoBlockRule.blocked == True))).scalars().all()
 
     await _ensure_ipset_chain()
     applied = []
@@ -343,6 +373,7 @@ async def apply_all_geo_blocks(_=Depends(require_admin), db: AsyncSession = Depe
 
 # ── iptables / ipset helpers ───────────────────────────────────────────────────
 
+
 async def _ensure_ipset_chain() -> None:
     """Create the ipset and iptables chain if they don't exist."""
     loop = asyncio.get_event_loop()
@@ -357,17 +388,20 @@ async def _ensure_ipset_chain() -> None:
     await _run(["iptables", "-N", IPTABLES_CHAIN])
     await _run(["iptables", "-C", "INPUT", "-j", IPTABLES_CHAIN])  # check
     # If the check above fails it means the jump rule isn't there — add it
-    await _run(["iptables", "-I", "INPUT", "1", "-m", "set",
-                "--match-set", IPSET_NAME, "src", "-j", "DROP"])
+    await _run(["iptables", "-I", "INPUT", "1", "-m", "set", "--match-set", IPSET_NAME, "src", "-j", "DROP"])
 
 
 async def _ipset_add(cidr: str) -> None:
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, lambda: subprocess.run(
-            ["ipset", "add", IPSET_NAME, cidr, "-exist"],
-            capture_output=True, timeout=5,
-        ))
+        await loop.run_in_executor(
+            None,
+            lambda: subprocess.run(
+                ["ipset", "add", IPSET_NAME, cidr, "-exist"],
+                capture_output=True,
+                timeout=5,
+            ),
+        )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
@@ -375,18 +409,20 @@ async def _ipset_add(cidr: str) -> None:
 async def _ipset_del(cidr: str) -> None:
     loop = asyncio.get_event_loop()
     try:
-        await loop.run_in_executor(None, lambda: subprocess.run(
-            ["ipset", "del", IPSET_NAME, cidr, "-exist"],
-            capture_output=True, timeout=5,
-        ))
+        await loop.run_in_executor(
+            None,
+            lambda: subprocess.run(
+                ["ipset", "del", IPSET_NAME, cidr, "-exist"],
+                capture_output=True,
+                timeout=5,
+            ),
+        )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
 
 
 async def _get_cidrs_for_country(cc: str, db: AsyncSession) -> list[str]:
-    row = (await db.execute(
-        select(CountryData).where(CountryData.country_code == cc.upper())
-    )).scalar_one_or_none()
+    row = (await db.execute(select(CountryData).where(CountryData.country_code == cc.upper()))).scalar_one_or_none()
     if row and row.cidrs:
         return [c for c in row.cidrs.splitlines() if c.strip()]
     return []

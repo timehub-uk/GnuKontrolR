@@ -7,6 +7,7 @@ HTTP calls to the docker-api-proxy service (nginx → Docker Engine API).
 Security: The webpanel container no longer needs Docker socket access,
 eliminating the "docker.sock = root" attack vector.
 """
+
 import asyncio
 import base64
 import json
@@ -41,6 +42,7 @@ async def _request(
 
 # ── Image operations ────────────────────────────────────────────────────
 
+
 async def list_images(filter_name: str = "") -> list[dict]:
     """List Docker images. Optionally filter by name."""
     params = {}
@@ -51,6 +53,7 @@ async def list_images(filter_name: str = "") -> list[dict]:
 
 
 # ── Container operations ────────────────────────────────────────────────
+
 
 async def list_containers(all: bool = True, filters: Optional[dict] = None) -> list[dict]:
     """List containers. Returns Docker Engine API container objects."""
@@ -195,11 +198,11 @@ async def all_containers_stats() -> dict[str, dict]:
             log.debug("stats for %s failed: %s", name, exc)
             return None
         return name, {
-            "CPUPerc":  _calc_cpu_percent(s),
+            "CPUPerc": _calc_cpu_percent(s),
             "MemUsage": _calc_mem_usage(s),
-            "MemPerc":  _calc_mem_percent(s),
-            "NetIO":    _calc_net_io(s),
-            "BlockIO":  _calc_block_io(s),
+            "MemPerc": _calc_mem_percent(s),
+            "NetIO": _calc_net_io(s),
+            "BlockIO": _calc_block_io(s),
         }
 
     results = await asyncio.gather(*(one(c) for c in await list_containers(all=False)))
@@ -214,13 +217,13 @@ def demux_stream(raw: bytes) -> str:
     """
     out, pos = bytearray(), 0
     while pos < len(raw):
-        header = raw[pos:pos + 8]
+        header = raw[pos : pos + 8]
         if len(header) < 8 or header[0] > 2 or header[1:4] != b"\0\0\0":
             if pos == 0:
                 return raw.decode("utf-8", errors="replace")
             break
         size = int.from_bytes(header[4:8], "big")
-        out += raw[pos + 8:pos + 8 + size]
+        out += raw[pos + 8 : pos + 8 + size]
         pos += 8 + size
     return out.decode("utf-8", errors="replace")
 
@@ -246,20 +249,21 @@ def _exec_body(cmd: list[str], stdin: str, env: Optional[dict[str, str]]) -> dic
     return body
 
 
-async def exec_run(container_name: str, cmd: list[str], stdin: str = "",
-                   env: Optional[dict[str, str]] = None, timeout: int = 300) -> tuple[int, str]:
+async def exec_run(
+    container_name: str, cmd: list[str], stdin: str = "", env: Optional[dict[str, str]] = None, timeout: int = 300
+) -> tuple[int, str]:
     """Run a command in a container and return (exit_code, output)."""
     resp = await _request("POST", f"/containers/{container_name}/exec", json=_exec_body(cmd, stdin, env))
     exec_id = resp.json()["Id"]
-    resp = await _request("POST", f"/exec/{exec_id}/start",
-                          json={"Detach": False, "Tty": False}, timeout=timeout)
+    resp = await _request("POST", f"/exec/{exec_id}/start", json={"Detach": False, "Tty": False}, timeout=timeout)
     inspect = await _request("GET", f"/exec/{exec_id}/json")
     code = inspect.json().get("ExitCode")
     return (-1 if code is None else code), demux_stream(resp.content)
 
 
-def exec_run_sync(container_name: str, cmd: list[str], stdin: str = "", timeout: int = 120,
-                  env: Optional[dict[str, str]] = None) -> tuple[int, str]:
+def exec_run_sync(
+    container_name: str, cmd: list[str], stdin: str = "", timeout: int = 120, env: Optional[dict[str, str]] = None
+) -> tuple[int, str]:
     """Blocking version of exec_run. Call it from a worker thread, not from a coroutine."""
     with httpx.Client(timeout=timeout) as client:
         resp = client.post(_api_url(f"/containers/{container_name}/exec"), json=_exec_body(cmd, stdin, env))
@@ -278,8 +282,7 @@ async def run_once(image: str, cmd: list[str], host_config: dict, timeout: int =
     name, _, tag = image.partition(":")
     # Docker answers with a progress stream; the pull is done when the stream ends
     await _request("POST", "/images/create", params={"fromImage": name, "tag": tag or "latest"}, timeout=timeout)
-    created = await _request("POST", "/containers/create",
-                             json={"Image": image, "Cmd": cmd, "HostConfig": host_config})
+    created = await _request("POST", "/containers/create", json={"Image": image, "Cmd": cmd, "HostConfig": host_config})
     cid = created.json()["Id"]
     try:
         await start_container(cid)
@@ -290,6 +293,7 @@ async def run_once(image: str, cmd: list[str], host_config: dict, timeout: int =
 
 
 # ── Docker Compose helpers ──────────────────────────────────────────────
+
 
 async def compose_up(project_dir: str, service: Optional[str] = None) -> tuple[int, str]:
     """Run docker compose up -d for a service (or all services)."""
@@ -322,6 +326,7 @@ async def compose_down(project_dir: str, service: Optional[str] = None) -> tuple
 
 
 # ── Internal helpers ────────────────────────────────────────────────────
+
 
 def _parse_mem(val: str) -> int:
     """Parse memory string like '512m', '2g' to bytes."""

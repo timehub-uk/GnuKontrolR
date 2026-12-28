@@ -10,6 +10,7 @@ Signature format, shared with docker/site-template/container_api.py:
   response  HMAC-SHA256(token, request id | body)
 The request id is "<unix time>.<32 hex digits>", so the container can refuse old ones.
 """
+
 import hashlib
 import hmac
 import os
@@ -70,6 +71,7 @@ class _SignedClient(httpx.AsyncClient):
             if response.is_success:
                 raise httpx.HTTPStatusError(
                     "The container's answer has no valid signature",
-                    request=request, response=response,
+                    request=request,
+                    response=response,
                 )
         return response

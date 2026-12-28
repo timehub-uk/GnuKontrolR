@@ -1,4 +1,5 @@
 """System Logs router — streams logs from named Docker containers."""
+
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
@@ -11,13 +12,13 @@ log = logging.getLogger("webpanel.system_logs")
 
 # Map source ID → Docker container name
 SOURCES = {
-    "panel":     "webpanel_api",
-    "postgres":  "webpanel_postgres",
-    "redis":     "webpanel_redis",
-    "mysql":     "webpanel_mysql",
-    "traefik":   "webpanel_traefik",
-    "postfix":   "webpanel_postfix",
-    "dovecot":   "webpanel_dovecot",
+    "panel": "webpanel_api",
+    "postgres": "webpanel_postgres",
+    "redis": "webpanel_redis",
+    "mysql": "webpanel_mysql",
+    "traefik": "webpanel_traefik",
+    "postfix": "webpanel_postfix",
+    "dovecot": "webpanel_dovecot",
 }
 
 

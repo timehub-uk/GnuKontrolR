@@ -36,13 +36,14 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/localdns", tags=["localdns"])
 
 LOCALDNS_HOSTS_FILE = Path(os.getenv("LOCALDNS_HOSTS_FILE", "/var/webpanel/localdns/panel.hosts"))
-LOCALDNS_CONTAINER  = "webpanel_localdns"
-SERVER_IP           = os.getenv("SERVER_IP", "127.0.0.1")
-PANEL_DOMAIN        = os.getenv("PANEL_DOMAIN", "")
-LOCALDNS_HOST_PORT  = int(os.getenv("LOCALDNS_HOST_PORT", "5335"))
+LOCALDNS_CONTAINER = "webpanel_localdns"
+SERVER_IP = os.getenv("SERVER_IP", "127.0.0.1")
+PANEL_DOMAIN = os.getenv("PANEL_DOMAIN", "")
+LOCALDNS_HOST_PORT = int(os.getenv("LOCALDNS_HOST_PORT", "5335"))
 
 
 # ── Internal helper ───────────────────────────────────────────────────────────
+
 
 async def _localdns_sync(db: AsyncSession) -> dict:
     """
@@ -98,11 +99,13 @@ async def _localdns_sync_bg() -> dict:
     Use in asyncio.create_task() calls — never pass the request's session.
     """
     from app.database import AsyncSessionLocal as _AsyncSessionLocal
+
     async with _AsyncSessionLocal() as _db:
         return await _localdns_sync(_db)
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
+
 
 @router.get("/hosts")
 async def get_hosts(_admin: User = Depends(require_admin)):

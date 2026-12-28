@@ -1,4 +1,5 @@
 """Country metadata: ISO code, name, flag SVG blob, and IP CIDR ranges."""
+
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, DateTime, Text, LargeBinary
 from app.database import Base
@@ -13,14 +14,15 @@ class CountryData(Base):
     IP CIDR list is refreshed from ipdeny.com on demand (stored as newline-
     separated text so SQLite can handle it without a separate range table).
     """
+
     __tablename__ = "country_data"
 
-    id           = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True, index=True)
     country_code = Column(String(2), unique=True, nullable=False, index=True)
     country_name = Column(String(128), nullable=False)
-    flag_svg     = Column(LargeBinary, nullable=True)   # SVG blob from flagcdn.com
-    flag_mime    = Column(String(32),  default="image/svg+xml")
-    cidrs        = Column(Text, nullable=True)           # newline-separated CIDR list
-    cidrs_at     = Column(DateTime, nullable=True)       # when cidrs were last fetched
-    created_at   = Column(DateTime, default=datetime.utcnow)
-    updated_at   = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    flag_svg = Column(LargeBinary, nullable=True)  # SVG blob from flagcdn.com
+    flag_mime = Column(String(32), default="image/svg+xml")
+    cidrs = Column(Text, nullable=True)  # newline-separated CIDR list
+    cidrs_at = Column(DateTime, nullable=True)  # when cidrs were last fetched
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -1,4 +1,5 @@
 """AI admin endpoints — session management, abuse log, global settings."""
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
@@ -17,6 +18,7 @@ _AI_CONFIG_KEY = "ai:config:enabled"
 
 # ── Session management ─────────────────────────────────────────────────────────
 
+
 @router.get("/sessions")
 async def list_sessions(_: User = Depends(require_admin)):
     """List all active AI sessions from Redis."""
@@ -30,12 +32,14 @@ async def list_sessions(_: User = Depends(require_admin)):
         parts = key.split(":", 4)
         if len(parts) >= 5:
             ttl = await r.ttl(key)
-            sessions.append({
-                "owner_id": parts[2],
-                "domain":   parts[3],
-                "agent":    parts[4],
-                "ttl_secs": ttl,
-            })
+            sessions.append(
+                {
+                    "owner_id": parts[2],
+                    "domain": parts[3],
+                    "agent": parts[4],
+                    "ttl_secs": ttl,
+                }
+            )
     return sessions
 
 
@@ -54,6 +58,7 @@ async def terminate_session(
 
 
 # ── Abuse log ─────────────────────────────────────────────────────────────────
+
 
 @router.get("/abuse")
 async def list_abuse_blocks(_: User = Depends(require_admin)):
@@ -106,6 +111,7 @@ async def manual_unblock(
 
 # ── User key wipe ──────────────────────────────────────────────────────────────
 
+
 @router.delete("/users/{user_id}/keys", status_code=204)
 async def wipe_user_keys(
     user_id: int,
@@ -115,11 +121,13 @@ async def wipe_user_keys(
     """Delete all AI provider credentials for a user."""
     from sqlalchemy import delete as sql_delete
     from app.models.ai_provider import AiProvider
+
     await db.execute(sql_delete(AiProvider).where(AiProvider.user_id == user_id))
     await db.commit()
 
 
 # ── Global settings ────────────────────────────────────────────────────────────
+
 
 class AiSettings(BaseModel):
     enabled: Optional[bool] = None

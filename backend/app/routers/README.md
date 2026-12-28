@@ -19,8 +19,8 @@ API route handlers — one file per feature group.
 ## Auth guards (from `auth.py`)
 
 ```python
-Depends(get_current_user)   # any authenticated user
-Depends(require_admin)      # admin or superadmin
-Depends(require_superadmin) # superadmin only
-Depends(require_reseller)   # reseller, admin, or superadmin
+Depends(get_current_user)  # any authenticated user
+Depends(require_admin)  # admin or superadmin
+Depends(require_superadmin)  # superadmin only
+Depends(require_reseller)  # reseller, admin, or superadmin
 ```

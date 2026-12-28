@@ -34,6 +34,7 @@ Endpoints:
   PUT    /api/compliance/breaches/{id}             — update breach status
   POST   /api/compliance/breaches/{id}/notify      — send breach notification
 """
+
 import csv
 import io
 import logging
@@ -62,14 +63,13 @@ router = APIRouter(prefix="/api/compliance", tags=["compliance"])
 # CONSENT MANAGEMENT
 # ═════════════════════════════════════════════════════════════════════════════
 
+
 @router.get("/consent/templates")
 async def list_consent_templates(
     db: AsyncSession = Depends(get_db),
 ):
     """List all active consent templates with current versions."""
-    result = await db.execute(
-        select(ConsentTemplate).order_by(ConsentTemplate.consent_type)
-    )
+    result = await db.execute(select(ConsentTemplate).order_by(ConsentTemplate.consent_type))
     templates = result.scalars().all()
     return [
         {
@@ -99,9 +99,7 @@ async def accept_consent(
 ):
     """Record user acceptance of a consent type."""
     # Validate consent type exists
-    tmpl = await db.execute(
-        select(ConsentTemplate).where(ConsentTemplate.consent_type == consent_type)
-    )
+    tmpl = await db.execute(select(ConsentTemplate).where(ConsentTemplate.consent_type == consent_type))
     template = tmpl.scalar_one_or_none()
     if not template:
         raise HTTPException(404, f"Unknown consent type: {consent_type}")
@@ -181,15 +179,17 @@ async def get_consent_status(
         )
         record = record_result.scalar_one_or_none()
 
-        result.append({
-            "consent_type": t.consent_type,
-            "title": t.title,
-            "version": t.version,
-            "is_required": t.is_required,
-            "granted": record.granted if record else False,
-            "granted_at": record.granted_at.isoformat() if record and record.granted else None,
-            "needs_reconsent": record.version != t.version if record else True,
-        })
+        result.append(
+            {
+                "consent_type": t.consent_type,
+                "title": t.title,
+                "version": t.version,
+                "is_required": t.is_required,
+                "granted": record.granted if record else False,
+                "granted_at": record.granted_at.isoformat() if record and record.granted else None,
+                "needs_reconsent": record.version != t.version if record else True,
+            }
+        )
 
     return {"consents": result}
 
@@ -197,6 +197,7 @@ async def get_consent_status(
 # ═════════════════════════════════════════════════════════════════════════════
 # DATA SUBJECT ACCESS REQUESTS (DSAR)
 # ═════════════════════════════════════════════════════════════════════════════
+
 
 class DSARCreate(BaseModel):
     request_type: str  # access | erasure | portability | rectification | restrict | object
@@ -226,11 +227,15 @@ async def create_dsar(
     # Notify admins
     try:
         from app.notify import push as notify_push
-        spawn(notify_push(
-            db, type="dsar_submitted",
-            title=f"DSAR submitted: {body.request_type}",
-            message=f"User '{current.username}' requested: {body.request_type}",
-        ))
+
+        spawn(
+            notify_push(
+                db,
+                type="dsar_submitted",
+                title=f"DSAR submitted: {body.request_type}",
+                message=f"User '{current.username}' requested: {body.request_type}",
+            )
+        )
     except Exception:
         pass
 
@@ -338,7 +343,7 @@ ERASURE_GRACE_DAYS = 7
 
 class ErasureRequest(BaseModel):
     confirmation: str  # must equal "DELETE MY ACCOUNT"
-    password: str      # re-authentication
+    password: str  # re-authentication
 
 
 @router.post("/erasure")
@@ -444,6 +449,7 @@ async def confirm_erasure(
 # DATA PORTABILITY (GDPR Art. 20)
 # ═════════════════════════════════════════════════════════════════════════════
 
+
 @router.get("/export")
 async def export_data(
     current: User = Depends(get_current_user),
@@ -488,9 +494,8 @@ async def export_data(
 
     # Add domains
     from app.models.domain import Domain
-    dom_result = await db.execute(
-        select(Domain).where(Domain.owner_id == user.id)
-    )
+
+    dom_result = await db.execute(select(Domain).where(Domain.owner_id == user.id))
     domains = dom_result.scalars().all()
     export["domains"] = [
         {
@@ -501,9 +506,7 @@ async def export_data(
     ]
 
     # Add consent records
-    consent_result = await db.execute(
-        select(ConsentRecord).where(ConsentRecord.user_id == user.id)
-    )
+    consent_result = await db.execute(select(ConsentRecord).where(ConsentRecord.user_id == user.id))
     export["consent_records"] = [
         {
             "consent_type": c.consent_type,
@@ -562,6 +565,7 @@ async def export_data_csv(
 # DATA PROCESSING REGISTER (GDPR Art. 30)
 # ═════════════════════════════════════════════════════════════════════════════
 
+
 class ProcessingActivityCreate(BaseModel):
     activity_name: str
     controller: str = ""
@@ -583,9 +587,7 @@ async def list_processing_activities(
     _admin: User = Depends(require_admin),
 ):
     """List all data processing activities (GDPR Art. 30 register)."""
-    result = await db.execute(
-        select(DataProcessingActivity).order_by(DataProcessingActivity.activity_name)
-    )
+    result = await db.execute(select(DataProcessingActivity).order_by(DataProcessingActivity.activity_name))
     activities = result.scalars().all()
     return [
         {
@@ -667,6 +669,7 @@ async def delete_processing_activity(
 # BREACH NOTIFICATIONS (GDPR Art. 33-34)
 # ═════════════════════════════════════════════════════════════════════════════
 
+
 class BreachCreate(BaseModel):
     title: str
     description: str
@@ -731,11 +734,15 @@ async def create_breach(
     if body.severity in ("critical", "high"):
         try:
             from app.notify import push as notify_push
-            spawn(notify_push(
-                db, type="breach_detected",
-                title=f"[{body.severity.upper()}] Breach: {body.title}",
-                message=f"Severity: {body.severity}, Affected users: {body.affected_users}",
-            ))
+
+            spawn(
+                notify_push(
+                    db,
+                    type="breach_detected",
+                    title=f"[{body.severity.upper()}] Breach: {body.title}",
+                    message=f"Severity: {body.severity}, Affected users: {body.affected_users}",
+                )
+            )
         except Exception:
             pass
 
@@ -787,12 +794,14 @@ async def send_breach_notification(
     # Notify DPA (within 72 hours for GDPR)
     try:
         from app.notify import push as notify_push
+
         await notify_push(
-            db, type="breach_dpa",
+            db,
+            type="breach_dpa",
             title=f"DPA Notification: {breach.title}",
             message=f"Breach detected at {breach.detected_at.isoformat()}. "
-                    f"Severity: {breach.severity}. Affected: {breach.affected_users} users. "
-                    f"Data categories: {breach.data_categories}",
+            f"Severity: {breach.severity}. Affected: {breach.affected_users} users. "
+            f"Data categories: {breach.data_categories}",
         )
         breach.notified_dpa = True
         breach.dpa_notified_at = datetime.now(timezone.utc)
@@ -803,10 +812,10 @@ async def send_breach_notification(
     # Notify affected users
     try:
         await notify_push(
-            db, type="breach_affected",
+            db,
+            type="breach_affected",
             title=f"Security Incident: {breach.title}",
-            message=f"We are writing to inform you of a security incident. "
-                    f"Detected: {breach.detected_at.isoformat()}",
+            message=f"We are writing to inform you of a security incident. Detected: {breach.detected_at.isoformat()}",
         )
         breach.notified_affected = True
         breach.affected_notified_at = datetime.now(timezone.utc)

@@ -3,6 +3,7 @@ Security advisor — live domain/container security checks.
 Exposes HTTP polling + WebSocket duplex endpoints.
 Auto-fix actions for common misconfigurations.
 """
+
 import asyncio
 import ipaddress
 import json
@@ -32,6 +33,7 @@ router = APIRouter(prefix="/api/security", tags=["security"])
 
 # ── Check definitions ─────────────────────────────────────────────────────────
 
+
 def _check_ssl(domain: str) -> dict:
     """Verify SSL cert is valid and not expiring soon."""
     try:
@@ -44,27 +46,53 @@ def _check_ssl(domain: str) -> dict:
             expires = datetime.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
         except ValueError:
             # Some certs use a slightly different format; treat as unknown expiry
-            return {"id": "ssl_expiry", "severity": "warn", "title": "SSL Certificate Expiry Unknown",
-                    "message": "Could not parse certificate expiry date.", "auto_fixable": False}
+            return {
+                "id": "ssl_expiry",
+                "severity": "warn",
+                "title": "SSL Certificate Expiry Unknown",
+                "message": "Could not parse certificate expiry date.",
+                "auto_fixable": False,
+            }
         days_left = (expires - datetime.now(timezone.utc)).days
         if days_left < 7:
-            return {"id": "ssl_expiry", "severity": "critical", "title": "SSL Certificate Expiring",
-                    "message": f"Certificate expires in {days_left} days.",
-                    "auto_fixable": True,
-                    "remediation": "Request a new Let's Encrypt certificate via SSL / TLS page."}
+            return {
+                "id": "ssl_expiry",
+                "severity": "critical",
+                "title": "SSL Certificate Expiring",
+                "message": f"Certificate expires in {days_left} days.",
+                "auto_fixable": True,
+                "remediation": "Request a new Let's Encrypt certificate via SSL / TLS page.",
+            }
         if days_left < 30:
-            return {"id": "ssl_expiry", "severity": "high", "title": "SSL Certificate Expiring Soon",
-                    "message": f"Certificate expires in {days_left} days.",
-                    "auto_fixable": True}
-        return {"id": "ssl_expiry", "severity": "pass", "title": "SSL Certificate Valid",
-                "message": f"Certificate valid for {days_left} more days."}
+            return {
+                "id": "ssl_expiry",
+                "severity": "high",
+                "title": "SSL Certificate Expiring Soon",
+                "message": f"Certificate expires in {days_left} days.",
+                "auto_fixable": True,
+            }
+        return {
+            "id": "ssl_expiry",
+            "severity": "pass",
+            "title": "SSL Certificate Valid",
+            "message": f"Certificate valid for {days_left} more days.",
+        }
     except ssl.SSLError as e:
-        return {"id": "ssl_valid", "severity": "critical", "title": "SSL Certificate Invalid",
-                "message": str(e), "auto_fixable": True}
+        return {
+            "id": "ssl_valid",
+            "severity": "critical",
+            "title": "SSL Certificate Invalid",
+            "message": str(e),
+            "auto_fixable": True,
+        }
     except Exception:
-        return {"id": "ssl_reachable", "severity": "medium", "title": "SSL Check Skipped",
-                "message": "Domain not publicly reachable for SSL check.",
-                "details": ["This may be expected for local/dev domains."]}
+        return {
+            "id": "ssl_reachable",
+            "severity": "medium",
+            "title": "SSL Check Skipped",
+            "message": "Domain not publicly reachable for SSL check.",
+            "details": ["This may be expected for local/dev domains."],
+        }
 
 
 async def _check_container_running(domain: str) -> dict:
@@ -73,23 +101,33 @@ async def _check_container_running(domain: str) -> dict:
         info = await inspect_container(name)
         running = info.get("State", {}).get("Running", False)
         if running:
-            return {"id": "container_running", "severity": "pass", "title": "Container Running",
-                    "message": "Domain container is active."}
-        return {"id": "container_running", "severity": "high", "title": "Container Stopped",
-                "message": f"Container {name} is not running.",
-                "auto_fixable": True,
-                "remediation": f"docker start {name}"}
+            return {
+                "id": "container_running",
+                "severity": "pass",
+                "title": "Container Running",
+                "message": "Domain container is active.",
+            }
+        return {
+            "id": "container_running",
+            "severity": "high",
+            "title": "Container Stopped",
+            "message": f"Container {name} is not running.",
+            "auto_fixable": True,
+            "remediation": f"docker start {name}",
+        }
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
-            return {"id": "container_running", "severity": "critical", "title": "Container Not Found",
-                    "message": f"No container found for {domain}.",
-                    "auto_fixable": False,
-                    "remediation": "Create the domain container from the Containers page."}
-        return {"id": "container_running", "severity": "medium", "title": "Container Check Failed",
-                "message": str(e)}
+            return {
+                "id": "container_running",
+                "severity": "critical",
+                "title": "Container Not Found",
+                "message": f"No container found for {domain}.",
+                "auto_fixable": False,
+                "remediation": "Create the domain container from the Containers page.",
+            }
+        return {"id": "container_running", "severity": "medium", "title": "Container Check Failed", "message": str(e)}
     except Exception as e:
-        return {"id": "container_running", "severity": "medium", "title": "Container Check Failed",
-                "message": str(e)}
+        return {"id": "container_running", "severity": "medium", "title": "Container Check Failed", "message": str(e)}
 
 
 _DOMAIN_RE = re.compile(
@@ -121,54 +159,82 @@ async def _check_http_headers(domain: str) -> list[dict]:
             headers = {k.lower(): v for k, v in r.headers.items()}
 
         for header, detail in [
-            ("x-frame-options",          "Prevents clickjacking attacks"),
-            ("x-content-type-options",   "Prevents MIME-type sniffing"),
-            ("referrer-policy",          "Controls referrer information"),
-            ("permissions-policy",       "Restricts browser feature access"),
+            ("x-frame-options", "Prevents clickjacking attacks"),
+            ("x-content-type-options", "Prevents MIME-type sniffing"),
+            ("referrer-policy", "Controls referrer information"),
+            ("permissions-policy", "Restricts browser feature access"),
         ]:
             if header in headers:
-                checks.append({"id": f"header_{header}", "severity": "pass",
-                                "title": f"Header: {header}", "message": detail})
+                checks.append(
+                    {"id": f"header_{header}", "severity": "pass", "title": f"Header: {header}", "message": detail}
+                )
             else:
-                checks.append({"id": f"header_{header}", "severity": "medium",
-                                "title": f"Missing Header: {header}",
-                                "message": detail,
-                                "auto_fixable": True,
-                                "remediation": f"Add to nginx config: add_header {header} ... always;"})
+                checks.append(
+                    {
+                        "id": f"header_{header}",
+                        "severity": "medium",
+                        "title": f"Missing Header: {header}",
+                        "message": detail,
+                        "auto_fixable": True,
+                        "remediation": f"Add to nginx config: add_header {header} ... always;",
+                    }
+                )
 
         # Content-Security-Policy is high severity if missing
         if "content-security-policy" not in headers:
-            checks.append({"id": "header_csp", "severity": "high",
-                           "title": "Missing Content-Security-Policy",
-                           "message": "CSP prevents XSS and data injection attacks.",
-                           "auto_fixable": True,
-                           "remediation": "add_header Content-Security-Policy \"default-src 'self'\" always;"})
+            checks.append(
+                {
+                    "id": "header_csp",
+                    "severity": "high",
+                    "title": "Missing Content-Security-Policy",
+                    "message": "CSP prevents XSS and data injection attacks.",
+                    "auto_fixable": True,
+                    "remediation": "add_header Content-Security-Policy \"default-src 'self'\" always;",
+                }
+            )
         else:
-            checks.append({"id": "header_csp", "severity": "pass",
-                           "title": "Content-Security-Policy Set", "message": ""})
+            checks.append(
+                {"id": "header_csp", "severity": "pass", "title": "Content-Security-Policy Set", "message": ""}
+            )
 
         # HSTS
         if "strict-transport-security" not in headers:
-            checks.append({"id": "header_hsts", "severity": "high",
-                           "title": "Missing HSTS Header",
-                           "message": "HTTP Strict Transport Security forces HTTPS.",
-                           "auto_fixable": True,
-                           "remediation": "add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;"})
+            checks.append(
+                {
+                    "id": "header_hsts",
+                    "severity": "high",
+                    "title": "Missing HSTS Header",
+                    "message": "HTTP Strict Transport Security forces HTTPS.",
+                    "auto_fixable": True,
+                    "remediation": 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;',
+                }
+            )
         else:
-            checks.append({"id": "header_hsts", "severity": "pass",
-                           "title": "HSTS Enabled", "message": ""})
+            checks.append({"id": "header_hsts", "severity": "pass", "title": "HSTS Enabled", "message": ""})
 
     except Exception:
-        checks.append({"id": "headers_check", "severity": "low",
-                       "title": "HTTP Header Check Skipped",
-                       "message": "Domain not reachable for header inspection."})
+        checks.append(
+            {
+                "id": "headers_check",
+                "severity": "low",
+                "title": "HTTP Header Check Skipped",
+                "message": "Domain not reachable for header inspection.",
+            }
+        )
     return checks
 
 
 async def _check_open_ports(domain: str) -> list[dict]:
     """Warn about unexpected open ports (quick scan of common ones)."""
-    risky_ports = {21: "FTP", 23: "Telnet", 3306: "MySQL", 5432: "PostgreSQL",
-                   6379: "Redis", 27017: "MongoDB", 8080: "Alt HTTP"}
+    risky_ports = {
+        21: "FTP",
+        23: "Telnet",
+        3306: "MySQL",
+        5432: "PostgreSQL",
+        6379: "Redis",
+        27017: "MongoDB",
+        8080: "Alt HTTP",
+    }
     checks = []
 
     async def probe(port):
@@ -184,11 +250,16 @@ async def _check_open_ports(domain: str) -> list[dict]:
         try:
             open_ = await task
             if open_:
-                checks.append({"id": f"port_{port}", "severity": "high",
-                               "title": f"Port {port} ({risky_ports[port]}) Open",
-                               "message": f"{risky_ports[port]} is publicly accessible — should be restricted.",
-                               "auto_fixable": False,
-                               "remediation": f"Block port {port} in firewall: ufw deny {port}"})
+                checks.append(
+                    {
+                        "id": f"port_{port}",
+                        "severity": "high",
+                        "title": f"Port {port} ({risky_ports[port]}) Open",
+                        "message": f"{risky_ports[port]} is publicly accessible — should be restricted.",
+                        "auto_fixable": False,
+                        "remediation": f"Block port {port} in firewall: ufw deny {port}",
+                    }
+                )
         except Exception:
             pass
     return checks
@@ -198,9 +269,13 @@ async def run_all_checks(domain: str) -> list[dict]:
     if not await _resolves_to_public_address(domain):
         return [
             await _check_container_running(domain),
-            {"id": "public_dns", "severity": "medium", "title": "Public Checks Skipped",
-             "message": f"{domain} does not resolve to a public address, so its certificate, "
-                        "headers and ports could not be checked."},
+            {
+                "id": "public_dns",
+                "severity": "medium",
+                "title": "Public Checks Skipped",
+                "message": f"{domain} does not resolve to a public address, so its certificate, "
+                "headers and ports could not be checked.",
+            },
         ]
     ssl_check, container_check, header_checks, port_checks = await asyncio.gather(
         asyncio.to_thread(_check_ssl, domain),
@@ -217,14 +292,20 @@ def _score(checks: list[dict]) -> int:
 
 # ── HTTP endpoint ─────────────────────────────────────────────────────────────
 
+
 @router.get("/check/{domain}")
 async def security_check(row: Domain = Depends(require_domain_access)):
     checks = await run_all_checks(row.name)
-    return {"domain": row.name, "score": _score(checks), "checks": checks,
-            "checked_at": datetime.now(timezone.utc).isoformat()}
+    return {
+        "domain": row.name,
+        "score": _score(checks),
+        "checks": checks,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 # ── WebSocket duplex ──────────────────────────────────────────────────────────
+
 
 @router.websocket("/ws/{domain}")
 async def security_ws(websocket: WebSocket, domain: str):
@@ -244,6 +325,7 @@ async def security_ws(websocket: WebSocket, domain: str):
         return
     await websocket.accept()
     try:
+
         async def send_checks():
             checks = await run_all_checks(domain)
             await websocket.send_json({"domain": domain, "score": _score(checks), "checks": checks})
@@ -255,7 +337,7 @@ async def security_ws(websocket: WebSocket, domain: str):
                 await asyncio.sleep(30)
                 await send_checks()
 
-        recv_task    = asyncio.create_task(_recv_commands(websocket, send_checks))
+        recv_task = asyncio.create_task(_recv_commands(websocket, send_checks))
         periodic_task = asyncio.create_task(periodic())
 
         done, pending = await asyncio.wait(
@@ -285,6 +367,7 @@ async def _recv_commands(ws: WebSocket, rescan_fn):
 
 # ── Auto-fix endpoint ─────────────────────────────────────────────────────────
 
+
 class FixRequest(BaseModel):
     check_id: str
 
@@ -302,9 +385,12 @@ add_header Cross-Origin-Resource-Policy "same-site" always;
 """
 
 _HEADER_CHECK_IDS = {
-    "header_x-frame-options", "header_x-content-type-options",
-    "header_referrer-policy", "header_permissions-policy",
-    "header_csp", "header_hsts",
+    "header_x-frame-options",
+    "header_x-content-type-options",
+    "header_referrer-policy",
+    "header_permissions-policy",
+    "header_csp",
+    "header_hsts",
 }
 
 
@@ -317,7 +403,11 @@ async def auto_fix(body: FixRequest, row: Domain = Depends(require_domain_access
     # ── Any missing security header → apply the full hardened header set ──────
     if check_id in _HEADER_CHECK_IDS:
         await call_container(
-            "POST", domain, "/secure/nginx", site_token(row), timeout=15,
+            "POST",
+            domain,
+            "/secure/nginx",
+            site_token(row),
+            timeout=15,
             json={"name": "security_headers", "content": _SECURITY_HEADERS_NGINX},
         )
         return {
@@ -374,24 +464,31 @@ async def _fetch_threats_bg():
                 severity = "CRITICAL"
             elif any(x in v.get("shortDescription", "").lower() for x in ["remote code", "rce", "unauthenticated"]):
                 severity = "CRITICAL"
-            threats.append({
-                "cve_id": v.get("cveID", ""),
-                "severity": severity,
-                "vendor": vendor,
-                "product": product,
-                "name": v.get("vulnerabilityName", ""),
-                "date_added": v.get("dateAdded", ""),
-                "due_date": v.get("dueDate", ""),
-                "notes": v.get("shortDescription", ""),
-                "ransomware": v.get("knownRansomwareCampaignUse", "Unknown"),
-                "nvd_url": f"https://nvd.nist.gov/vuln/detail/{v.get('cveID', '')}",
-            })
-        result = {"threats": threats, "count": len(data.get("vulnerabilities", [])),
-                  "catalog_version": data.get("catalogVersion", ""), "fetched_at": datetime.now(timezone.utc).isoformat()}
+            threats.append(
+                {
+                    "cve_id": v.get("cveID", ""),
+                    "severity": severity,
+                    "vendor": vendor,
+                    "product": product,
+                    "name": v.get("vulnerabilityName", ""),
+                    "date_added": v.get("dateAdded", ""),
+                    "due_date": v.get("dueDate", ""),
+                    "notes": v.get("shortDescription", ""),
+                    "ransomware": v.get("knownRansomwareCampaignUse", "Unknown"),
+                    "nvd_url": f"https://nvd.nist.gov/vuln/detail/{v.get('cveID', '')}",
+                }
+            )
+        result = {
+            "threats": threats,
+            "count": len(data.get("vulnerabilities", [])),
+            "catalog_version": data.get("catalogVersion", ""),
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+        }
         _threats_cache = result
         _threats_cache_ts = time.time()
     except Exception:
         import logging
+
         logging.getLogger(__name__).exception("Failed to fetch CISA KEV catalog in background")
     finally:
         _threats_fetching = False
@@ -409,8 +506,7 @@ async def get_threats(_=Depends(get_current_user)):
         spawn(_fetch_threats_bg())
 
     if _threats_cache is None:
-        return {"threats": [], "count": 0, "catalog_version": "",
-                "fetched_at": datetime.now(timezone.utc).isoformat()}
+        return {"threats": [], "count": 0, "catalog_version": "", "fetched_at": datetime.now(timezone.utc).isoformat()}
     return _threats_cache
 
 
@@ -424,6 +520,7 @@ async def clear_threats_cache(_=Depends(require_admin)):
 
 
 # ── Domain suggest autocomplete ───────────────────────────────────────────────
+
 
 @router.get("/suggest/domains")
 async def suggest_domains(

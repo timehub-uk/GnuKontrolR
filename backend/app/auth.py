@@ -1,4 +1,5 @@
 """JWT authentication and password hashing."""
+
 import asyncio
 import hashlib
 import os
@@ -21,10 +22,11 @@ from app.database import AsyncSessionLocal, get_db
 from app.models.user import User, Role
 from app.cache import get_redis
 
-_DEFAULT_KEY   = "change-me-in-production-use-32-char-secret"
-SECRET_KEY     = os.environ.get("SECRET_KEY", _DEFAULT_KEY)
+_DEFAULT_KEY = "change-me-in-production-use-32-char-secret"
+SECRET_KEY = os.environ.get("SECRET_KEY", _DEFAULT_KEY)
 _IS_PRODUCTION = os.environ.get("ENVIRONMENT", "").lower() == "production"
 import logging as _log
+
 if SECRET_KEY == _DEFAULT_KEY:
     if _IS_PRODUCTION:
         _log.getLogger("webpanel").critical(
@@ -37,18 +39,19 @@ if SECRET_KEY == _DEFAULT_KEY:
             "SECURITY: SECRET_KEY is set to the default value. "
             "Set a strong random SECRET_KEY before deploying to production."
         )
-ALGORITHM       = "HS256"
-ACCESS_EXPIRE   = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
-REFRESH_EXPIRE  = int(os.environ.get("REFRESH_TOKEN_EXPIRE_DAYS", 7))
-COOKIE_SECURE   = _IS_PRODUCTION
-ACCESS_COOKIE   = "access_token"
-REFRESH_COOKIE  = "refresh_token"
+ALGORITHM = "HS256"
+ACCESS_EXPIRE = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 15))
+REFRESH_EXPIRE = int(os.environ.get("REFRESH_TOKEN_EXPIRE_DAYS", 7))
+COOKIE_SECURE = _IS_PRODUCTION
+ACCESS_COOKIE = "access_token"
+REFRESH_COOKIE = "refresh_token"
 
-pwd_context    = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme  = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
 
 # ── Password helpers ──────────────────────────────────────────────
+
 
 def hash_password(plain: str) -> str:
     return pwd_context.hash(plain)
@@ -57,7 +60,7 @@ def hash_password(plain: str) -> str:
 def verify_password(plain: str, hashed: str) -> bool:
     try:
         return pwd_context.verify(plain, hashed)
-    except ValueError:   # not a recognisable hash, e.g. an anonymised account
+    except ValueError:  # not a recognisable hash, e.g. an anonymised account
         return False
 
 
@@ -76,11 +79,11 @@ def validate_password_strength(password: str) -> Optional[str]:
     Returns an error message if invalid, None if valid."""
     if len(password) < 12:
         return "Password must be at least 12 characters long"
-    if not re.search(r'[A-Z]', password):
+    if not re.search(r"[A-Z]", password):
         return "Password must contain at least one uppercase letter"
-    if not re.search(r'[a-z]', password):
+    if not re.search(r"[a-z]", password):
         return "Password must contain at least one lowercase letter"
-    if not re.search(r'[0-9]', password):
+    if not re.search(r"[0-9]", password):
         return "Password must contain at least one digit"
     if not re.search(r'[!@#$%^&*()_+\-=\[\]{};:\'",.<>/?\\|`~]', password):
         return "Password must contain at least one special character"
@@ -89,10 +92,10 @@ def validate_password_strength(password: str) -> Optional[str]:
 
 # ── Token helpers ─────────────────────────────────────────────────
 
+
 def create_token(data: dict, expires_delta: timedelta) -> str:
     now = time.time()
-    payload = {**data, "iat": now, "jti": secrets.token_urlsafe(12),
-               "exp": int(now + expires_delta.total_seconds())}
+    payload = {**data, "iat": now, "jti": secrets.token_urlsafe(12), "exp": int(now + expires_delta.total_seconds())}
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -134,15 +137,14 @@ async def blacklist_token(token: str, rotated: bool = False) -> bool:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except JWTError:
-        return True   # expired or invalid: nothing left to revoke
+        return True  # expired or invalid: nothing left to revoke
     r = await get_redis()
     if r is None:
         return False
     ttl = max(1, int(payload["exp"] - time.time()) + 1)
     try:
         # nx: a logout is never softened into a rotation, and a rotation keeps its first time
-        await r.set(_blacklist_key(token), str(time.time()) if rotated else "revoked",
-                    ex=ttl, nx=rotated)
+        await r.set(_blacklist_key(token), str(time.time()) if rotated else "revoked", ex=ttl, nx=rotated)
         return True
     except Exception:
         return False
@@ -230,6 +232,7 @@ def enforce_mfa(user: User, claims: dict, path: str) -> None:
 
 # ── Current user dependency ───────────────────────────────────────
 
+
 async def get_current_user(
     request: Request,
     token: str = Depends(oauth2_scheme),
@@ -242,16 +245,18 @@ async def get_current_user(
 
 def require_role(*roles: Role):
     """Dependency factory: raise 403 if user lacks required role."""
+
     async def _check(current: User = Depends(get_current_user)) -> User:
         if current.role not in roles:
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return current
+
     return _check
 
 
 require_superadmin = require_role(Role.superadmin)
-require_admin      = require_role(Role.superadmin, Role.admin)
-require_reseller   = require_role(Role.superadmin, Role.admin, Role.reseller)
+require_admin = require_role(Role.superadmin, Role.admin)
+require_reseller = require_role(Role.superadmin, Role.admin, Role.reseller)
 
 
 async def authenticate_websocket(websocket: WebSocket) -> Optional[User]:
@@ -290,6 +295,7 @@ def _decode_token(token: str) -> Optional[int]:
 
 # ── httpOnly cookie helpers ─────────────────────────────────────────────
 
+
 def set_tokens_in_cookies(response: Response, access_token: str, refresh_token: str) -> None:
     """Set httpOnly, SameSite=Strict cookies for access and refresh tokens.
 
@@ -298,11 +304,11 @@ def set_tokens_in_cookies(response: Response, access_token: str, refresh_token: 
     the response body) while the httpOnly cookie serves as a secure fallback
     for page-load session recovery via GET /api/auth/session.
     """
-    max_age_access  = ACCESS_EXPIRE * 60
+    max_age_access = ACCESS_EXPIRE * 60
     max_age_refresh = REFRESH_EXPIRE * 24 * 3600
 
     for name, token, max_age in (
-        (ACCESS_COOKIE,  access_token,  max_age_access),
+        (ACCESS_COOKIE, access_token, max_age_access),
         (REFRESH_COOKIE, refresh_token, max_age_refresh),
     ):
         response.set_cookie(

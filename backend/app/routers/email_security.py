@@ -9,6 +9,7 @@ Protects domain email services from spam abuse by:
 
 Admin-only configuration endpoints; users can view their domain's events.
 """
+
 import asyncio
 import ipaddress
 import hmac
@@ -30,15 +31,15 @@ router = APIRouter(prefix="/api/email-security", tags=["email-security"])
 
 # Default DNSBL lists (pre-seeded on first use)
 _DEFAULT_DNSBLS = [
-    ("Spamhaus ZEN",      "zen.spamhaus.org",       "Spamhaus combined SBL+XBL+PBL list"),
-    ("Spamhaus SBL",      "sbl.spamhaus.org",       "Spamhaus spam source blocklist"),
-    ("SpamCop",           "bl.spamcop.net",          "SpamCop reporting network"),
-    ("Barracuda BRBL",    "b.barracudacentral.org",  "Barracuda reputation blocklist"),
-    ("SORBS SPAM",        "spam.sorbs.net",          "SORBS spam sources"),
-    ("SORBS HTTP",        "http.dnsbl.sorbs.net",    "Open HTTP proxies"),
-    ("UCEProtect L1",     "dnsbl-1.uceprotect.net",  "UCEProtect level 1 — individual IPs"),
-    ("Mailspike BL",      "bl.mailspike.net",        "Mailspike combined blacklist"),
-    ("SURBL multi",       "multi.surbl.org",         "URL/domain reputation (multi list)"),
+    ("Spamhaus ZEN", "zen.spamhaus.org", "Spamhaus combined SBL+XBL+PBL list"),
+    ("Spamhaus SBL", "sbl.spamhaus.org", "Spamhaus spam source blocklist"),
+    ("SpamCop", "bl.spamcop.net", "SpamCop reporting network"),
+    ("Barracuda BRBL", "b.barracudacentral.org", "Barracuda reputation blocklist"),
+    ("SORBS SPAM", "spam.sorbs.net", "SORBS spam sources"),
+    ("SORBS HTTP", "http.dnsbl.sorbs.net", "Open HTTP proxies"),
+    ("UCEProtect L1", "dnsbl-1.uceprotect.net", "UCEProtect level 1 — individual IPs"),
+    ("Mailspike BL", "bl.mailspike.net", "Mailspike combined blacklist"),
+    ("SURBL multi", "multi.surbl.org", "URL/domain reputation (multi list)"),
 ]
 
 
@@ -53,6 +54,7 @@ async def _seed_default_lists(db: AsyncSession) -> None:
 
 # ── GET /api/email-security/dnsbl ─────────────────────────────────────────────
 
+
 @router.get("/dnsbl")
 async def list_dnsbl(
     _=Depends(require_admin),
@@ -65,12 +67,17 @@ async def list_dnsbl(
 
 def _dnsbl_dict(r: DnsblList) -> dict:
     return {
-        "id": r.id, "name": r.name, "zone": r.zone,
-        "description": r.description, "enabled": r.enabled, "weight": r.weight,
+        "id": r.id,
+        "name": r.name,
+        "zone": r.zone,
+        "description": r.description,
+        "enabled": r.enabled,
+        "weight": r.weight,
     }
 
 
 # ── POST /api/email-security/dnsbl ────────────────────────────────────────────
+
 
 class DnsblCreate(BaseModel):
     name: str
@@ -97,6 +104,7 @@ async def add_dnsbl(
 
 # ── PATCH /api/email-security/dnsbl/{id} ──────────────────────────────────────
 
+
 class DnsblUpdate(BaseModel):
     enabled: bool | None = None
     weight: float | None = None
@@ -122,6 +130,7 @@ async def update_dnsbl(
 
 # ── DELETE /api/email-security/dnsbl/{id} ─────────────────────────────────────
 
+
 @router.delete("/dnsbl/{dnsbl_id}")
 async def delete_dnsbl(
     dnsbl_id: int,
@@ -137,6 +146,7 @@ async def delete_dnsbl(
 
 
 # ── POST /api/email-security/check ────────────────────────────────────────────
+
 
 class CheckRequest(BaseModel):
     ip: str
@@ -175,14 +185,13 @@ async def check_ip(
 ):
     """Check an IP against all enabled DNSBL lists. Returns per-list results."""
     reversed_ip = _reverse_ip(body.ip)
-    lists = (await db.execute(
-        select(DnsblList).where(DnsblList.enabled == True)
-    )).scalars().all()
+    lists = (await db.execute(select(DnsblList).where(DnsblList.enabled == True))).scalars().all()
 
     now = datetime.now(timezone.utc)
-    known = {row.dnsbl_zone: row for row in (await db.execute(
-        select(DnsblCheckResult).where(DnsblCheckResult.ip == body.ip)
-    )).scalars()}
+    known = {
+        row.dnsbl_zone: row
+        for row in (await db.execute(select(DnsblCheckResult).where(DnsblCheckResult.ip == body.ip))).scalars()
+    }
 
     def _fresh(zone: str) -> bool:
         row = known.get(zone)
@@ -210,8 +219,13 @@ async def check_ip(
     await db.commit()
 
     clean_results = [
-        {"zone": d.zone, "name": d.name, "listed": known[d.zone].listed,
-         "return_code": known[d.zone].return_code, "cached": d.zone not in answers}
+        {
+            "zone": d.zone,
+            "name": d.name,
+            "listed": known[d.zone].listed,
+            "return_code": known[d.zone].return_code,
+            "cached": d.zone not in answers,
+        }
         for d in lists
     ]
     blacklisted = [r for r in clean_results if r.get("listed")]
@@ -227,6 +241,7 @@ async def check_ip(
 
 # ── GET /api/email-security/policy/{domain} ───────────────────────────────────
 
+
 @router.get("/policy/{domain}")
 async def get_policy(
     domain: str,
@@ -239,9 +254,9 @@ async def get_policy(
 
 
 async def _get_or_create_policy(domain: str, db: AsyncSession) -> EmailSecurityPolicy:
-    policy = (await db.execute(
-        select(EmailSecurityPolicy).where(EmailSecurityPolicy.domain == domain)
-    )).scalar_one_or_none()
+    policy = (
+        await db.execute(select(EmailSecurityPolicy).where(EmailSecurityPolicy.domain == domain))
+    ).scalar_one_or_none()
     if not policy:
         policy = EmailSecurityPolicy(domain=domain)
         db.add(policy)
@@ -252,19 +267,24 @@ async def _get_or_create_policy(domain: str, db: AsyncSession) -> EmailSecurityP
 
 def _policy_dict(p: EmailSecurityPolicy) -> dict:
     return {
-        "domain": p.domain, "dnsbl_check": p.dnsbl_check,
-        "dnsbl_action": p.dnsbl_action, "spf_check": p.spf_check,
-        "dkim_check": p.dkim_check, "dmarc_check": p.dmarc_check,
-        "greylist": p.greylist, "rate_limit_per_hour": p.rate_limit_per_hour,
+        "domain": p.domain,
+        "dnsbl_check": p.dnsbl_check,
+        "dnsbl_action": p.dnsbl_action,
+        "spf_check": p.spf_check,
+        "dkim_check": p.dkim_check,
+        "dmarc_check": p.dmarc_check,
+        "greylist": p.greylist,
+        "rate_limit_per_hour": p.rate_limit_per_hour,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
     }
 
 
 # ── PATCH /api/email-security/policy/{domain} ─────────────────────────────────
 
+
 class PolicyUpdate(BaseModel):
     dnsbl_check: bool | None = None
-    dnsbl_action: str | None = None    # reject | defer | flag
+    dnsbl_action: str | None = None  # reject | defer | flag
     spf_check: bool | None = None
     dkim_check: bool | None = None
     dmarc_check: bool | None = None
@@ -280,22 +300,29 @@ async def update_policy(
     db: AsyncSession = Depends(get_db),
 ):
     policy = await _get_or_create_policy(domain, db)
-    if body.dnsbl_check is not None:       policy.dnsbl_check = body.dnsbl_check
+    if body.dnsbl_check is not None:
+        policy.dnsbl_check = body.dnsbl_check
     if body.dnsbl_action is not None:
         if body.dnsbl_action not in ("reject", "defer", "flag"):
             raise HTTPException(400, "dnsbl_action must be reject | defer | flag")
         policy.dnsbl_action = body.dnsbl_action
-    if body.spf_check is not None:         policy.spf_check = body.spf_check
-    if body.dkim_check is not None:        policy.dkim_check = body.dkim_check
-    if body.dmarc_check is not None:       policy.dmarc_check = body.dmarc_check
-    if body.greylist is not None:          policy.greylist = body.greylist
-    if body.rate_limit_per_hour is not None: policy.rate_limit_per_hour = body.rate_limit_per_hour
+    if body.spf_check is not None:
+        policy.spf_check = body.spf_check
+    if body.dkim_check is not None:
+        policy.dkim_check = body.dkim_check
+    if body.dmarc_check is not None:
+        policy.dmarc_check = body.dmarc_check
+    if body.greylist is not None:
+        policy.greylist = body.greylist
+    if body.rate_limit_per_hour is not None:
+        policy.rate_limit_per_hour = body.rate_limit_per_hour
     policy.updated_at = datetime.now(timezone.utc)
     await db.commit()
     return _policy_dict(policy)
 
 
 # ── GET /api/email-security/events ────────────────────────────────────────────
+
 
 @router.get("/events")
 async def list_sbl_events(
@@ -308,25 +335,31 @@ async def list_sbl_events(
     stmt = select(SblEvent).order_by(SblEvent.occurred_at.desc()).limit(limit)
     if user.role not in (Role.superadmin, Role.admin):
         # Filter to owned domains only
-        owned = (await db.execute(
-            select(Domain.name).where(Domain.owner_id == user.id)
-        )).scalars().all()
+        owned = (await db.execute(select(Domain.name).where(Domain.owner_id == user.id))).scalars().all()
         stmt = stmt.where(SblEvent.domain.in_(owned))
     elif domain:
         stmt = stmt.where(SblEvent.domain == domain)
     rows = (await db.execute(stmt)).scalars().all()
-    return {"events": [
-        {
-            "id": r.id, "ip": r.ip, "sender": r.sender,
-            "recipient": r.recipient, "domain": r.domain,
-            "action": r.action, "dnsbl_zone": r.dnsbl_zone,
-            "score": r.score,
-            "occurred_at": r.occurred_at.isoformat() if r.occurred_at else None,
-        } for r in rows
-    ]}
+    return {
+        "events": [
+            {
+                "id": r.id,
+                "ip": r.ip,
+                "sender": r.sender,
+                "recipient": r.recipient,
+                "domain": r.domain,
+                "action": r.action,
+                "dnsbl_zone": r.dnsbl_zone,
+                "score": r.score,
+                "occurred_at": r.occurred_at.isoformat() if r.occurred_at else None,
+            }
+            for r in rows
+        ]
+    }
 
 
 # ── POST /api/email-security/events (internal — called by container postfix hook)
+
 
 class SblEventIn(BaseModel):
     ip: str
@@ -342,6 +375,7 @@ async def _verify_container_token(authorization: str = _Header(None, alias="Auth
     """Verify the CONTAINER_API_TOKEN is present in the Authorization header.
     Used for endpoints called by containers on the internal network."""
     from app.http_client import CONTAINER_API_TOKEN as _global_token
+
     expected = f"Bearer {_global_token}".encode()
     if _global_token and hmac.compare_digest((authorization or "").encode(), expected):
         return
@@ -355,9 +389,13 @@ async def record_sbl_event(
     _=Depends(_verify_container_token),
 ):
     event = SblEvent(
-        ip=body.ip, sender=body.sender, recipient=body.recipient,
-        domain=body.domain, action=body.action,
-        dnsbl_zone=body.dnsbl_zone, score=body.score,
+        ip=body.ip,
+        sender=body.sender,
+        recipient=body.recipient,
+        domain=body.domain,
+        action=body.action,
+        dnsbl_zone=body.dnsbl_zone,
+        score=body.score,
     )
     db.add(event)
     await db.commit()
@@ -366,12 +404,11 @@ async def record_sbl_event(
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+
 async def _assert_domain_access(domain: str, user: User, db: AsyncSession) -> None:
     if user.role in (Role.superadmin, Role.admin):
         return
-    result = await db.execute(
-        select(Domain).where(Domain.name == domain, Domain.owner_id == user.id)
-    )
+    result = await db.execute(select(Domain).where(Domain.name == domain, Domain.owner_id == user.id))
     if not result.scalar_one_or_none():
         raise HTTPException(403, "Access denied: domain not owned by you")
 
@@ -382,16 +419,19 @@ async def get_email_accounts(
     db: AsyncSession = Depends(get_db),
 ):
     from app.models.domain import Domain
+
     result = await db.execute(select(Domain).where(Domain.owner_id == current.id))
     domains = result.scalars().all()
 
     accounts = []
     for d in domains:
         for prefix in ("abuse", "postmaster", "webmaster", "hostmaster"):
-            accounts.append({
-                "address": f"{prefix}@{d.name}",
-                "quota": "Unlimited",
-                "used": "0 KB",
-                "domain": d.name,
-            })
+            accounts.append(
+                {
+                    "address": f"{prefix}@{d.name}",
+                    "quota": "Unlimited",
+                    "used": "0 KB",
+                    "domain": d.name,
+                }
+            )
     return {"accounts": accounts}

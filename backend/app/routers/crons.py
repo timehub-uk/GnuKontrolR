@@ -1,4 +1,5 @@
 """Cron job management — list, add, edit, delete, toggle system crontab entries."""
+
 import logging
 import re
 import subprocess
@@ -75,8 +76,9 @@ def _read_crontab() -> str:
 
 def _write_crontab(content: str) -> None:
     try:
-        subprocess.run(["crontab", "-"], input=content.rstrip("\n") + "\n",
-                       capture_output=True, text=True, timeout=10, check=True)
+        subprocess.run(
+            ["crontab", "-"], input=content.rstrip("\n") + "\n", capture_output=True, text=True, timeout=10, check=True
+        )
     except subprocess.CalledProcessError as exc:
         raise HTTPException(400, f"crontab rejected the change: {exc.stderr.strip()[:200]}")
     except (OSError, subprocess.SubprocessError) as exc:
@@ -119,14 +121,16 @@ def _parse_crontab() -> tuple[list[CronEntry], set[str], str]:
         if in_managed:
             managed_ids.add(label_hash)
 
-        entries.append(CronEntry(
-            id=label_hash,
-            schedule=schedule,
-            command=command,
-            comment=comment,
-            enabled=enabled,
-            managed=in_managed,
-        ))
+        entries.append(
+            CronEntry(
+                id=label_hash,
+                schedule=schedule,
+                command=command,
+                comment=comment,
+                enabled=enabled,
+                managed=in_managed,
+            )
+        )
 
     return entries, managed_ids, raw
 

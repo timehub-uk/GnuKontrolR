@@ -1,4 +1,5 @@
 """Authentication endpoints."""
+
 import functools
 import json
 import os
@@ -19,20 +20,31 @@ from app.models.user import User, Role
 from app.models.mfa_device import MFADevice
 from app.models.password_policy import PasswordHistory
 from app.auth import (
-    hash_password, hash_password_async, verify_password_async,
-    create_access_token, create_refresh_token, create_mfa_token,
-    validate_token, blacklist_token, revoke_user_sessions, mfa_required_for,
-    get_current_user, validate_password_strength,
-    set_tokens_in_cookies, clear_auth_cookies, get_token_from_cookie,
-    ACCESS_COOKIE, REFRESH_COOKIE,
+    hash_password,
+    hash_password_async,
+    verify_password_async,
+    create_access_token,
+    create_refresh_token,
+    create_mfa_token,
+    validate_token,
+    blacklist_token,
+    revoke_user_sessions,
+    mfa_required_for,
+    get_current_user,
+    validate_password_strength,
+    set_tokens_in_cookies,
+    clear_auth_cookies,
+    get_token_from_cookie,
+    ACCESS_COOKIE,
+    REFRESH_COOKIE,
 )
 from app.cache import get_redis
 import pyotp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-_BLOCK_TTL            = 900  # 15 minutes in seconds
-_MAX_FAILS            = 5
+_BLOCK_TTL = 900  # 15 minutes in seconds
+_MAX_FAILS = 5
 _REFRESH_IDLE_TIMEOUT = int(os.environ.get("REFRESH_IDLE_TIMEOUT_SECONDS", "86400"))  # 24h default idle timeout
 
 
@@ -83,29 +95,29 @@ async def _clear_failures(r, *names: str) -> None:
 
 class RegisterRequest(BaseModel):
     # Account
-    username:  str
-    email:     EmailStr
-    password:  str
+    username: str
+    email: EmailStr
+    password: str
     full_name: str = ""
 
     # Customer profile
-    company:       str = ""
-    phone:         str = ""
+    company: str = ""
+    phone: str = ""
     address_line1: str = ""
     address_line2: str = ""
-    city:          str = ""
-    state:         str = ""
-    postcode:      str = ""
-    country:       str = ""
-    vat_number:    str = ""
+    city: str = ""
+    state: str = ""
+    postcode: str = ""
+    country: str = ""
+    vat_number: str = ""
 
 
 class TokenResponse(BaseModel):
-    access_token:  str
+    access_token: str
     refresh_token: str
-    token_type:    str = "bearer"
-    role:          str
-    username:      str
+    token_type: str = "bearer"
+    role: str
+    username: str
     mfa_enrollment_required: bool = False
 
 
@@ -142,9 +154,10 @@ async def login(
     result = await db.execute(select(User).where(User.username == form_data.username))
     user = result.scalar_one_or_none()
     # Hash even when the user is unknown, so response time does not reveal valid usernames
-    auth_ok = await verify_password_async(
-        form_data.password, user.hashed_password if user else _dummy_hash()
-    ) and user is not None
+    auth_ok = (
+        await verify_password_async(form_data.password, user.hashed_password if user else _dummy_hash())
+        and user is not None
+    )
 
     if not auth_ok:
         for key in keys:
@@ -168,7 +181,7 @@ async def login(
     mfa_devices = mfa_result.scalars().all()
 
     # MFA enrollment required for roles listed in MFA_REQUIRED_ROLES
-    mfa_enrollment_required = (mfa_required_for(user) and not mfa_devices)
+    mfa_enrollment_required = mfa_required_for(user) and not mfa_devices
 
     if mfa_devices:
         # Return MFA challenge token instead of access token
@@ -176,14 +189,11 @@ async def login(
         return {
             "mfa_required": True,
             "mfa_token": mfa_token,
-            "devices": [
-                {"id": d.id, "name": d.name, "type": "totp"}
-                for d in mfa_devices
-            ],
+            "devices": [{"id": d.id, "name": d.name, "type": "totp"} for d in mfa_devices],
         }
 
     # Set httpOnly cookies for XSS-safe session persistence
-    access_token  = create_access_token(user.id, user.role, mfa_verified=False)
+    access_token = create_access_token(user.id, user.role, mfa_verified=False)
     refresh_token = create_refresh_token(user.id)
     token_resp = TokenResponse(
         access_token=access_token,
@@ -232,9 +242,7 @@ async def mfa_verify(
     r = await get_redis()
     await _assert_not_blocked(r, key)
 
-    result = await db.execute(
-        select(MFADevice).where(MFADevice.user_id == user.id, MFADevice.is_active == True)
-    )
+    result = await db.execute(select(MFADevice).where(MFADevice.user_id == user.id, MFADevice.is_active == True))
     devices = result.scalars().all()
     if not devices:
         raise HTTPException(400, "No active MFA devices found")
@@ -256,10 +264,10 @@ async def mfa_verify(
 
     await db.commit()
     await _clear_failures(r, key)
-    await blacklist_token(body.mfa_token)   # a challenge is good for one login
+    await blacklist_token(body.mfa_token)  # a challenge is good for one login
 
     # Set httpOnly cookies
-    access_token  = create_access_token(user.id, user.role, mfa_verified=True)
+    access_token = create_access_token(user.id, user.role, mfa_verified=True)
     refresh_token = create_refresh_token(user.id, mfa_verified=True)
     token_resp = TokenResponse(
         access_token=access_token,
@@ -318,17 +326,19 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
     await db.refresh(user)
 
     if not is_first:
-        spawn(notify_push(
-            type    = "user_registered",
-            title   = f"New user registered: {user.username}",
-            message = f"'{user.username}' ({user.email}) registered a new account.",
-            details = {
-                "Username": user.username,
-                "Email":    user.email,
-                "Role":     user.role,
-                "Name":     user.full_name or "\u2014",
-            },
-        ))
+        spawn(
+            notify_push(
+                type="user_registered",
+                title=f"New user registered: {user.username}",
+                message=f"'{user.username}' ({user.email}) registered a new account.",
+                details={
+                    "Username": user.username,
+                    "Email": user.email,
+                    "Role": user.role,
+                    "Name": user.full_name or "\u2014",
+                },
+            )
+        )
 
     return {"id": user.id, "username": user.username, "role": user.role}
 
@@ -336,25 +346,25 @@ async def register(req: RegisterRequest, request: Request, db: AsyncSession = De
 @router.get("/me")
 async def me(current: User = Depends(get_current_user)):
     return {
-        "id":             current.id,
-        "username":       current.username,
-        "email":          current.email,
-        "full_name":      current.full_name,
+        "id": current.id,
+        "username": current.username,
+        "email": current.email,
+        "full_name": current.full_name,
         "preferred_name": current.preferred_name or "",
-        "role":           current.role,
-        "is_active":      current.is_active,
-        "disk_quota_mb":  current.disk_quota_mb,
-        "bw_quota_mb":    current.bw_quota_mb,
-        "max_domains":    current.max_domains,
-        "company":        current.company,
-        "phone":          current.phone,
-        "address_line1":  current.address_line1,
-        "address_line2":  current.address_line2,
-        "city":           current.city,
-        "state":          current.state,
-        "postcode":       current.postcode,
-        "country":        current.country,
-        "mfa_enabled":    current.mfa_enabled,
+        "role": current.role,
+        "is_active": current.is_active,
+        "disk_quota_mb": current.disk_quota_mb,
+        "bw_quota_mb": current.bw_quota_mb,
+        "max_domains": current.max_domains,
+        "company": current.company,
+        "phone": current.phone,
+        "address_line1": current.address_line1,
+        "address_line2": current.address_line2,
+        "city": current.city,
+        "state": current.state,
+        "postcode": current.postcode,
+        "country": current.country,
+        "mfa_enabled": current.mfa_enabled,
         "password_changed_at": current.password_changed_at.isoformat() if current.password_changed_at else None,
         "consent_version": current.consent_version,
         "marketing_opt_in": current.marketing_opt_in,
@@ -386,9 +396,7 @@ async def change_password(
 
     # 3. Check password history (prevent reuse of last N passwords)
     history_result = await db.execute(
-        select(PasswordHistory)
-        .where(PasswordHistory.user_id == current.id)
-        .order_by(PasswordHistory.created_at.desc())
+        select(PasswordHistory).where(PasswordHistory.user_id == current.id).order_by(PasswordHistory.created_at.desc())
     )
     recent = history_result.scalars().all()
     for hashed in [current.hashed_password, *(h.hashed_password for h in recent)]:
@@ -411,7 +419,7 @@ async def change_password(
     db.add(history)
 
     # Keep the newest entries: the one added above plus max_history - 1 older ones
-    for old in recent[max(max_history - 1, 0):]:
+    for old in recent[max(max_history - 1, 0) :]:
         await db.delete(old)
 
     # Sign out every other session. Only this browser gets a new one.
@@ -495,13 +503,15 @@ async def refresh_token(
 
     user, access_token, new_refresh = await _rotate_session(refresh_cookie, db)
 
-    response = JSONResponse({
-        "access_token": access_token,
-        "refresh_token": new_refresh,
-        "token_type": "bearer",
-        "role": user.role,
-        "username": user.username,
-    })
+    response = JSONResponse(
+        {
+            "access_token": access_token,
+            "refresh_token": new_refresh,
+            "token_type": "bearer",
+            "role": user.role,
+            "username": user.username,
+        }
+    )
     set_tokens_in_cookies(response, access_token, new_refresh)
     return response
 
