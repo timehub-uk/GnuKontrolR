@@ -45,7 +45,7 @@ SOC 2, GDPR/UK GDPR + PECR, ISO/IEC 27001:2022, NIST SP 800-53, NIST 800-171, CM
 - Extended field-level encryption to company, city, state, country.
 - TOTP default algorithm changed to SHA256.
 - AI WebSocket secured with short-lived token auth (C1).
-- Dependencies updated; 0 known vulnerabilities.
+- Dependabot checks the dependencies every week.
 
 ## Decisions needed (lead)
 - MFA enforcement for admins.

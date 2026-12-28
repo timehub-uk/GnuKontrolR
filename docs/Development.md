@@ -4,8 +4,8 @@
 
 - Docker 24+
 - Docker Compose v2+
-- Node.js 20+
-- Python 3.11+
+- Node.js 22+
+- Python 3.12+
 - Git
 
 ## Local Development Setup
@@ -89,14 +89,14 @@ backend/
 
 frontend/
 ├── src/
-│   ├── App.tsx              # Main app, routing
-│   ├── main.tsx             # Entry point
+│   ├── App.jsx              # Main app, routing
+│   ├── main.jsx             # Entry point
 │   ├── components/          # Reusable components
 │   ├── pages/               # Page views
-│   ├── services/            # API client, auth store
-│   └── stores/              # Zustand state stores
+│   ├── context/             # Signed-in user
+│   └── utils/               # API client, live updates
 ├── index.html
-├── vite.config.ts
+├── vite.config.js
 ├── tailwind.config.js
 └── package.json
 
@@ -124,10 +124,10 @@ setup.sh                     # Installer & management
 - **Formatting**: PEP 8
 - **Imports**: standard lib → third-party → local
 
-### TypeScript/React (Frontend)
+### JavaScript/React (Frontend)
 
-- **Framework**: React 18 with TypeScript
-- **State**: Zustand stores
+- **Framework**: React 19
+- **State**: React context and hooks
 - **Styling**: Tailwind CSS
 - **Components**: Functional components with hooks
 - **Routing**: React Router v6
@@ -143,14 +143,17 @@ setup.sh                     # Installer & management
 ## Testing
 
 ```bash
-# Backend tests (if available)
+# Backend tests
 cd backend
-pytest
+export SECRET_KEY=$(openssl rand -hex 32) ENCRYPTION_KEY=$(openssl rand -hex 32) ENCRYPTION_SALT=$(openssl rand -hex 16)
+pip install flask pytest
+pytest test_api.py test_backend.py
 
-# Frontend build check
+# Frontend checks
 cd frontend
+npm run lint
 npm run build
 
 # Full integration test
-sudo bash setup.sh cmd_test
+sudo bash setup.sh test
 ```

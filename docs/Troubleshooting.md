@@ -56,9 +56,9 @@ docker compose logs webpanel_api --tail 100
 ### Frontend not loading
 
 ```bash
-# Rebuild frontend
-cd /opt/gnukontrolr/frontend
-npm install && npm run build
+# The panel image contains the frontend
+cd /opt/gnukontrolr
+docker compose build webpanel && docker compose up -d webpanel
 ```
 
 ### DNS resolution from panel

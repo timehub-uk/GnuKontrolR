@@ -24,7 +24,7 @@ cd GnuKontrolR
 sudo bash setup.sh install
 ```
 
-Follow the prompts to configure your domain, IP, and create the admin account. Access the panel at `https://your-domain:8443`.
+Follow the prompts to configure your domain, IP, and create the admin account. Access the panel at `https://your-domain`.
 
 ## Architecture Overview
 

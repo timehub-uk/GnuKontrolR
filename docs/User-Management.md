@@ -30,17 +30,17 @@ panel user delete john
 ### From Host (`setup.sh`)
 
 ```bash
-sudo bash setup.sh cmd_add_user
+sudo bash setup.sh add-user
 # Follow the prompts for username, email, password, role
 
-sudo bash setup.sh cmd_reset_pass
+sudo bash setup.sh reset-pass
 # Follow the prompts to reset any user's password
 ```
 
 ## Account Security
 
 - Passwords are hashed with bcrypt before storage
-- JWT tokens expire after configurable duration (default: 24 hours)
+- Sessions use a 15 minute access token and a 7 day refresh token, and end after 60 minutes without activity (`SESSION_IDLE_MINUTES`)
 - Login attempts are rate-limited
 - Failed login events are logged and visible in the Security page
 

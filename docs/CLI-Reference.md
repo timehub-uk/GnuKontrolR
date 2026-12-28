@@ -105,10 +105,10 @@ panel log view <source>      # View log (--lines N, default 50)
 
 ### `update`
 
-Run full update cycle.
+Shows the update command. An update replaces the panel container, so it runs on the server.
 
 ```bash
-panel update                 # git pull → npm install → build → rebuild Docker → restart
+panel update                 # prints: sudo bash setup.sh update
 ```
 
 ## Exit Codes

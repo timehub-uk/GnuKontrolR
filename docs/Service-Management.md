@@ -86,14 +86,10 @@ docker compose up -d webpanel
 ### Update Everything
 
 ```bash
-# Inside WebPanel Terminal:
-panel update
-
-# Or from host:
-sudo bash setup.sh cmd_update
+sudo bash setup.sh update
 ```
 
-This runs: `git pull` → `npm install` → `npm run build` → `docker compose build` → `docker compose up -d`
+This pulls the code, rebuilds the images and restarts the services. Site containers keep running on their old image until you press **Rebuild** on the Docker page.
 
 ### View All Logs
 

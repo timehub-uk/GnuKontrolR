@@ -8,7 +8,7 @@ GnuKontrolR runs as a stack of Docker containers managed by Docker Compose.
                     Internet
                         │
                   ┌─────▼─────┐
-                  │  Traefik   │  Reverse proxy (ports 80, 443, 8443)
+                  │  Traefik   │  Reverse proxy (ports 80, 443)      
                   │            │  Automatic Let's Encrypt TLS
                   └─────┬─────┘
                         │
@@ -30,7 +30,7 @@ GnuKontrolR runs as a stack of Docker containers managed by Docker Compose.
 
 ### Traefik (`traefik:v3.3`)
 - **Role**: Reverse proxy, TLS termination, Let's Encrypt automation
-- **Ports**: 80 (HTTP), 443 (HTTPS), 8443 (Panel HTTPS)
+- **Ports**: 80 (HTTP), 443 (HTTPS)
 - **Config**: Dynamic config in `docker/traefik/dynamic/`
 - **Features**: automatic SSL, middleware (rate limiting, IP blocking), dashboard on panel domain
 
@@ -68,7 +68,7 @@ GnuKontrolR runs as a stack of Docker containers managed by Docker Compose.
 
 ### Dovecot (`dovecot/dovecot`)
 - **Role**: IMAP/POP3 email retrieval
-- **Ports**: 143 (IMAP), 993 (IMAPS)
+- **Ports**: 143 (IMAP), 993 (IMAPS), 110 (POP3), 995 (POP3S), through Traefik
 
 ### Prometheus + Grafana
 - **Role**: Monitoring and metrics
@@ -104,7 +104,7 @@ GnuKontrolR runs as a stack of Docker containers managed by Docker Compose.
 
 ## Security Boundaries
 
-- **Panel API container**: has Docker socket access (`docker` group) to manage customer containers
+- **Panel API container**: reaches Docker only through the API proxy, which allows a fixed list of calls
 - **Customer containers**: isolated, no host access, resource-limited
 - **Database containers**: internal network only, no external ports
 - **Traefik**: only service exposed to the public internet

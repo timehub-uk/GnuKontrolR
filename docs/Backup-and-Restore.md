@@ -2,72 +2,53 @@
 
 ## Backup
 
-### Via Host CLI
-
 ```bash
 cd /opt/gnukontrolr
-sudo bash setup.sh cmd_backup
+sudo bash setup.sh backup
 ```
 
-This creates a timestamped backup directory at `/opt/gnukontrolr/backups/YYYYMMDD_HHMMSS/` containing:
+This creates `backups/YYYYMMDD_HHMMSS/` with:
 
 | File | Contents |
 |------|----------|
-| `mysql_all.sql` | Full MySQL dump (all databases) |
-| `env.bak` | Copy of `.env` |
-| `volumes.txt` | List of Docker volumes |
+| `mysql_all.sql.gz`, `postgres_all.sql.gz` | All shared databases |
+| `panel.db.gz` | The panel's own database |
+| `sites.tar.gz` | Site files |
+| `site-databases/` | The private database of each running site |
+| `mail.tar.gz`, `powerdns.tar.gz`, `dkim.tar.gz` | Mail, DNS zones and mail signing keys |
+| `env.bak`, `config.tar.gz`, `panel_ssh.tar.gz` | Settings and keys |
+| `SHA256SUMS` | Checksums that the restore verifies |
 
-### What's Not Included
-
-- **Docker volumes** — MySQL data, PostgreSQL data, Redis data are NOT backed up by default
-- **Customer site files** — stored in Docker volumes
-- **SSL certificates** — managed by Traefik (stored in Traefik's volume)
-
-For a full backup, also snapshot these Docker volumes:
-
-```bash
-docker run --rm -v mysql_data:/data -v /backup:/backup alpine tar czf /backup/mysql_data.tar.gz -C /data .
-docker run --rm -v postgres_data:/data -v /backup:/backup alpine tar czf /backup/postgres_data.tar.gz -C /data .
-```
+The folder holds every password. Copy it to another machine and keep it safe.
+Not included: Redis (cache and sessions), Prometheus and Grafana data, and Let's Encrypt
+certificates, which Traefik requests again.
 
 ## Restore
 
-### Via Host CLI
-
 ```bash
 cd /opt/gnukontrolr
-sudo bash setup.sh cmd_restore
+sudo bash setup.sh restore                    # lists the backups
+sudo bash setup.sh restore 20260101_030000    # or name one
 ```
 
-1. List of available backups is shown
-2. Enter the backup folder name
-3. Confirm the restore (this overwrites all databases!)
-4. MySQL dump is restored
+The restore checks the checksums, asks you to type `restore`, and then replaces all
+databases, site files, mail and DNS zones. The private site databases stay as they
+are. The command prints how to load one of them.
 
-### Manual Restore Steps
-
-If the automated restore fails:
+A backup made before `SHA256SUMS` was added cannot be restored with this command.
+Load its `mysql_all.sql` by hand:
 
 ```bash
-# Restore MySQL
-MYSQL_ROOT_PASSWORD="$(grep ^MYSQL_ROOT_PASSWORD= .env | cut -d= -f2-)"
-MYSQL_PWD="$MYSQL_ROOT_PASSWORD" docker compose exec -T mysql mysql -u root < /path/to/backup/mysql_all.sql
-
-# Restore .env
-cp /path/to/backup/env.bak .env
-
-# Restart panel
-docker compose up -d
+MYSQL_PWD="$(grep ^MYSQL_ROOT_PASSWORD= .env | cut -d= -f2-)" \
+  docker compose exec -T -e MYSQL_PWD mysql mysql -u root < backups/FOLDER/mysql_all.sql
 ```
 
 ## Automation
 
-For automated backups, add a cron job:
-
 ```bash
-# Daily at 3 AM
-0 3 * * * cd /opt/gnukontrolr && /usr/bin/bash setup.sh cmd_backup
+# Root's crontab: every day at 3 AM
+0 3 * * * cd /opt/gnukontrolr && /usr/bin/bash setup.sh backup
 
-# Keep only last 7 days of backups
-0 4 * * * find /opt/gnukontrolr/backups -maxdepth 1 -type d -mtime +7 -exec rm -rf {} \;
+# Delete backups older than 7 days
+0 4 * * * find /opt/gnukontrolr/backups -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} +
 ```

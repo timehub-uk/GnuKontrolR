@@ -6,8 +6,9 @@
 
 All API requests (except login) require a valid JWT token:
 - Signed with `SECRET_KEY` from `.env`
-- Expires after 24 hours by default
-- Refreshed automatically by the frontend
+- Sent as httpOnly cookies, so page scripts cannot read them
+- The access token lasts 15 minutes and the refresh token 7 days
+- A password change ends the user's other sessions
 
 ### Password Storage
 
@@ -61,17 +62,15 @@ These are stored in `.env` (permissions 600).
 ## Docker Security
 
 ### Socket Access
-- Docker socket mounted read-only where possible
-- Panel API user in `docker` group for container management
+- Only the Docker API proxy mounts the socket for the panel, and it allows a fixed list of calls
 - Docker socket GID detected at deploy time
 
 ### cAdvisor
-- Runs with `privileged: true` (required for host metrics)
 - Only accessible on internal network
 
 ### Container Images
 - Regular base image pulls (`docker compose pull`)
-- Security updates applied via `panel update` or `setup.sh cmd_update`
+- Security updates applied via `setup.sh update`, followed by **Rebuild** on each site (Docker page)
 
 ## Secrets Management
 
@@ -82,6 +81,8 @@ These are stored in `.env` (permissions 600).
 | PowerDNS API key | `.env` + `pdns.conf` | Overwritten by `setup.sh` |
 | MySQL root password | `.env` | Passed via `MYSQL_PWD` env var (never in `ps aux`) |
 | User passwords | Database | bcrypt hashed |
+
+Run `sudo bash setup.sh rotate-secrets` to replace the signing key and the MySQL, PostgreSQL and Redis passwords. Everyone has to sign in again.
 
 ## Multi-Factor Authentication (MFA)
 
@@ -117,6 +118,6 @@ These are stored in `.env` (permissions 600).
 - [ ] Review Grafana dashboards for anomalies
 - [ ] Set up regular backups
 - [ ] Monitor CVE feed weekly
-- [ ] Keep system updated (`panel update`)
+- [ ] Keep system updated (`setup.sh update`)
 - [ ] Use strong admin passwords
 - [ ] Disable unused services in `docker-compose.yml`

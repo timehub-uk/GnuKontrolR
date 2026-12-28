@@ -10,7 +10,7 @@ Postfix is configured entirely via **environment variables** passed through `doc
 |---|---|
 | `HOSTNAME` | Mail hostname (e.g. `mail.example.com`) |
 | `RELAYHOST` | Optional upstream relay (leave empty to send direct) |
-| `ALLOWED_SENDER_DOMAINS` | Space-separated list of allowed sender domains |
+| `ALLOWED_SENDER_DOMAINS` | Space-separated list of allowed sender domains. Mail from any other domain is refused, so add each hosted domain that sends mail |
 
 The `boky/postfix` Docker image generates `main.cf` and `master.cf` from these
 environment variables at container startup — no manual config file is needed.

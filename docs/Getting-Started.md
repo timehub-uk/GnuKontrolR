@@ -2,7 +2,7 @@
 
 ## Logging In
 
-1. Open your browser to `https://your-panel-domain:8443`
+1. Open your browser to `https://your-panel-domain`
 2. Enter the admin username and password you created during installation
 3. You'll land on the **Dashboard** with system overview
 
@@ -41,7 +41,7 @@ At your domain registrar, point the nameservers to your server (or delegate DNS 
 
 ## The WebPanel Terminal
 
-The Terminal gives you shell access to the admin container:
+The Terminal gives a superadmin shell access to the panel container:
 
 - Click **Terminal** in the sidebar
 - Run `panel` for the interactive CLI
